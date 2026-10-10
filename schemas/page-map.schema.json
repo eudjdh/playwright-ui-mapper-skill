@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/playwright-ui-mapper/page-map.schema.json",
+  "title": "Playwright UI Page Map",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "page", "signature", "elements"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "route", "safety"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "route": { "type": "string", "minLength": 1 },
+        "description": { "type": "string", "minLength": 1 },
+        "targetAlias": { "$ref": "#/$defs/id" },
+        "safety": { "$ref": "#/$defs/safety" }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["landmarks"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "landmarks": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/locator" }
+        }
+      }
+    },
+    "elements": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/element" }
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "condition", "visibilityOverrides"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "condition": { "type": "string", "minLength": 1 },
+          "visibilityOverrides": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["element", "visible"],
+              "properties": {
+                "element": { "$ref": "#/$defs/id" },
+                "visible": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "safety": {
+      "enum": [
+        "read-only",
+        "navigation",
+        "write",
+        "destructive",
+        "resource-intensive"
+      ]
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": {
+          "enum": ["role", "label", "testId", "placeholder", "text", "href"]
+        },
+        "role": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 },
+        "exact": { "type": "boolean", "default": true }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "strategy": { "const": "role" } } },
+          "then": {
+            "properties": { "role": true },
+            "required": ["role"]
+          },
+          "else": {
+            "properties": { "value": true },
+            "required": ["value"]
+          }
+        }
+      ]
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "intent", "locator", "safety"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "intent": { "type": "string", "minLength": 1 },
+        "locator": { "$ref": "#/$defs/locator" },
+        "landmark": { "$ref": "#/$defs/id" },
+        "safety": { "$ref": "#/$defs/safety" },
+        "required": { "type": "boolean", "default": false },
+        "requiredBy": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

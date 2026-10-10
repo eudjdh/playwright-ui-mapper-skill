@@ -1,0 +1,42 @@
+schemaVersion: 1
+id: enter-workspace
+title: Enter the workspace from the landing page
+description: Verify an authenticated user can jump from the landing page into the workspace.
+safety: read-only
+pages:
+  - landing
+  - workspace
+authentication:
+  mode: manual-state
+  statePathEnv: PLAYWRIGHT_STORAGE_STATE
+preconditions:
+  - A valid authenticated storage state is provided through PLAYWRIGHT_STORAGE_STATE.
+steps:
+  - id: open-landing
+    page: landing
+    action: goto
+    route: /
+    expect:
+      - type: visible
+        target: enter-workspace-button
+  - id: click-enter-workspace
+    page: landing
+    action: click
+    target: enter-workspace-button
+    expect:
+      - type: visible
+        target: workspace-navigation
+        page: workspace
+      - type: visible
+        target: parameters-heading
+        page: workspace
+      - type: visible
+        target: upload-contract
+        page: workspace
+      - type: visible
+        target: tab-report-analysis
+        page: workspace
+      - type: url
+        value: /workspace
+      - type: no-console-errors
+      - type: no-page-errors

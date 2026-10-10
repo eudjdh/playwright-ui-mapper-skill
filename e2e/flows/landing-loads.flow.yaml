@@ -1,0 +1,30 @@
+schemaVersion: 1
+id: landing-loads
+title: Load the public landing page
+description: Verify the landing page renders its core shell without runtime errors.
+safety: read-only
+pages:
+  - landing
+authentication:
+  mode: none
+preconditions:
+  - The landing page is publicly reachable.
+steps:
+  - id: open-landing
+    page: landing
+    action: goto
+    route: /
+    expect:
+      - type: visible
+        target: main-content
+      - type: visible
+        target: primary-navigation
+      - type: visible
+        target: hero-heading
+      - type: visible
+        target: login-open-button
+      - type: url
+        value: /
+      - type: no-console-errors
+      - type: no-page-errors
+      - type: no-failed-requests

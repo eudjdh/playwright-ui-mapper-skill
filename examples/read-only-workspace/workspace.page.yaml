@@ -1,0 +1,54 @@
+schemaVersion: 1
+page:
+  id: workspace
+  route: /workspace
+  description: Example authenticated workspace
+  targetAlias: example-system
+  safety: read-only
+signature:
+  title: Example Workspace
+  landmarks:
+    - strategy: role
+      role: main
+    - strategy: role
+      role: heading
+      name: Workspace
+      exact: true
+elements:
+  - id: workspace-heading
+    intent: Identify the authenticated workspace
+    locator:
+      strategy: role
+      role: heading
+      name: Workspace
+      exact: true
+    safety: read-only
+    required: true
+    requiredBy:
+      - login-workspace
+  - id: review-navigation
+    intent: Navigate to the read-only review landing page
+    locator:
+      strategy: role
+      role: link
+      name: Review
+      exact: true
+    safety: navigation
+    required: true
+    requiredBy:
+      - login-workspace
+  - id: create-record
+    intent: Create a new business record
+    locator:
+      strategy: role
+      role: button
+      name: Create
+      exact: true
+    safety: write
+    required: false
+variants:
+  - id: viewer-role
+    condition: the authenticated account has read-only permissions
+    visibilityOverrides:
+      - element: create-record
+        visible: false

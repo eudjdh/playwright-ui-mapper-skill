@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "pageId": "workspace",
+  "verdict": "safe-update",
+  "summary": {
+    "added": 1,
+    "removed": 0,
+    "changed": 0,
+    "reviewRequired": 0
+  },
+  "changes": [
+    {
+      "kind": "added",
+      "elementId": "help-link",
+      "impact": "informational",
+      "reason": "A new unreferenced help link was observed; it creates a coverage gap but does not change the login-workspace flow.",
+      "before": null,
+      "after": {
+        "id": "help-link",
+        "intent": "Open product help",
+        "locator": {
+          "strategy": "role",
+          "role": "link",
+          "name": "Help",
+          "exact": true
+        },
+        "safety": "navigation"
+      }
+    }
+  ],
+  "affectedFlows": []
+}

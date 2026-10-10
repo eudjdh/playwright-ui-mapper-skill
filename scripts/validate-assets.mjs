@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+import { pathToFileURL } from "node:url";
+
+import {
+  formatErrors,
+  loadStructuredFile,
+  uniqueById,
+  validators,
+} from "./assets.mjs";
+
+const UNSAFE_IN_READ_ONLY = new Set(["write", "destructive", "resource-intensive"]);
+
+export function parseArgs(argv) {
+  const out = { pageMaps: [], flows: [], driftReports: [] };
+  const names = {
+    "--page-map": "pageMaps",
+    "--flow": "flows",
+    "--drift-report": "driftReports",
+  };
+  for (let index = 0; index < argv.length; index += 2) {
+    const key = names[argv[index]];
+    const value = argv[index + 1];
+    if (!key || !value) {
+      throw new Error(`Unknown or incomplete argument '${argv[index] ?? ""}'`);
+    }
+    out[key].push(value);
+  }
+  if (!out.pageMaps.length && !out.flows.length && !out.driftReports.length) {
+    throw new Error("Provide at least one --page-map, --flow, or --drift-report");
+  }
+  return out;
+}
+
+export async function validateAssetPaths(paths) {
+  const compiled = await validators();
+  const errors = [];
+  const pageMaps = await loadMany(paths.pageMaps, compiled.pageMap, errors);
+  const flows = await loadMany(paths.flows, compiled.flow, errors);
+  await loadMany(paths.driftReports, compiled.driftReport, errors);
+
+  for (const [path, map] of pageMaps) validatePageMap(path, map, errors);
+  for (const [path, flow] of flows) validateFlow(path, flow, errors);
+  validateReferences(pageMaps, flows, errors);
+  return errors;
+}
+
+async function loadMany(paths, validate, errors) {
+  const loaded = [];
+  for (const path of paths) {
+    try {
+      const asset = await loadStructuredFile(path);
+      if (!validate(asset)) {
+        errors.push(...formatErrors(validate.errors).map((error) => `${path}: ${error}`));
+        continue;
+      }
+      loaded.push([path, asset]);
+    } catch (error) {
+      errors.push(`${path}: ${error.message}`);
+    }
+  }
+  return loaded;
+}
+
+export function validatePageMapValue(path, map) {
+  const errors = [];
+  validatePageMap(path, map, errors);
+  return errors;
+}
+
+function validatePageMap(path, map, errors) {
+  errors.push(...uniqueById(map.elements, `${path}: elements`));
+  const ids = new Set(map.elements.map((element) => element.id));
+  for (const element of map.elements) {
+    if (element.landmark && !ids.has(element.landmark)) {
+      errors.push(`${path}: element '${element.id}' references unknown landmark '${element.landmark}'`);
+    }
+  }
+  for (const variant of map.variants ?? []) {
+    for (const override of variant.visibilityOverrides) {
+      if (!ids.has(override.element)) {
+        errors.push(`${path}: variant '${variant.id}' references unknown element '${override.element}'`);
+      }
+    }
+  }
+}
+
+export function validateFlowValue(path, flow) {
+  const errors = [];
+  validateFlow(path, flow, errors);
+  return errors;
+}
+
+function validateFlow(path, flow, errors) {
+  errors.push(...uniqueById(flow.steps, `${path}: steps`));
+  for (const step of [...flow.steps, ...(flow.cleanup ?? [])]) {
+    if (!flow.pages.includes(step.page)) {
+      errors.push(`${path}: step '${step.id}' references undeclared page '${step.page}'`);
+    }
+    if (step.action === "goto" && !step.route) {
+      errors.push(`${path}: goto step '${step.id}' requires route`);
+    }
+    if (!["goto", "observe"].includes(step.action) && !step.target) {
+      errors.push(`${path}: ${step.action} step '${step.id}' requires target`);
+    }
+    validateStepShape(path, step, errors);
+    for (const assertion of step.expect) {
+      validateAssertion(path, step.id, assertion, errors);
+      if (assertion.page && !flow.pages.includes(assertion.page)) {
+        errors.push(`${path}: assertion in '${step.id}' references undeclared page '${assertion.page}'`);
+      }
+    }
+  }
+  validateAuthentication(path, flow.authentication, errors);
+}
+
+function validateStepShape(path, step, errors) {
+  const hasValue = step.value !== undefined;
+  const hasEnv = step.valueFromEnv !== undefined;
+  if (hasValue && hasEnv) {
+    errors.push(`${path}: step '${step.id}' cannot use both value and valueFromEnv`);
+  }
+  if (["fill", "select", "press"].includes(step.action) && !hasValue && !hasEnv) {
+    errors.push(`${path}: ${step.action} step '${step.id}' requires value or valueFromEnv`);
+  }
+  if (hasValue && ["fill", "select", "press"].includes(step.action) &&
+      typeof step.value !== "string") {
+    errors.push(`${path}: ${step.action} step '${step.id}' requires a string value`);
+  }
+  if (["goto", "click", "check", "uncheck", "observe"].includes(step.action) &&
+      (hasValue || hasEnv)) {
+    errors.push(`${path}: ${step.action} step '${step.id}' does not accept a value`);
+  }
+  if (step.action !== "goto" && step.route) {
+    errors.push(`${path}: non-goto step '${step.id}' does not accept route`);
+  }
+  if (step.action === "goto" && step.target) {
+    errors.push(`${path}: goto step '${step.id}' does not accept target`);
+  }
+}
+
+function validateAssertion(path, stepId, assertion, errors) {
+  const targetTypes = new Set(["visible", "hidden", "text", "count", "attribute"]);
+  const valueTypes = new Set(["url", "text", "count", "attribute"]);
+  if (targetTypes.has(assertion.type) && !assertion.target) {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' requires target`);
+  }
+  if (valueTypes.has(assertion.type) && assertion.value === undefined) {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' requires value`);
+  }
+  if (assertion.type === "count" && typeof assertion.value !== "number") {
+    errors.push(`${path}: count assertion in '${stepId}' requires a numeric value`);
+  }
+  if (assertion.type === "count" &&
+      (!Number.isInteger(assertion.value) || assertion.value < 0)) {
+    errors.push(`${path}: count assertion in '${stepId}' requires a non-negative integer`);
+  }
+  if (["url", "text", "attribute"].includes(assertion.type) &&
+      typeof assertion.value !== "string") {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' requires a string value`);
+  }
+  if (assertion.type === "attribute" && !assertion.attribute) {
+    errors.push(`${path}: attribute assertion in '${stepId}' requires attribute`);
+  }
+  if (assertion.type.startsWith("no-") &&
+      (assertion.target || assertion.value !== undefined || assertion.attribute)) {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' accepts no operands`);
+  }
+  if (["visible", "hidden"].includes(assertion.type) &&
+      (assertion.value !== undefined || assertion.attribute)) {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' accepts only target`);
+  }
+  if (assertion.type === "url" && (assertion.target || assertion.attribute)) {
+    errors.push(`${path}: url assertion in '${stepId}' accepts only value`);
+  }
+  if (["text", "count"].includes(assertion.type) && assertion.attribute) {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' does not accept attribute`);
+  }
+}
+
+function validateAuthentication(path, authentication, errors) {
+  if (authentication.mode === "manual-state" && !authentication.statePathEnv) {
+    errors.push(`${path}: manual-state authentication requires statePathEnv`);
+  }
+  if (authentication.mode === "form-env" &&
+      (!authentication.usernameEnv || !authentication.passwordEnv)) {
+    errors.push(`${path}: form-env authentication requires usernameEnv and passwordEnv`);
+  }
+}
+
+function validateReferences(pageMaps, flows, errors) {
+  const mapsById = new Map();
+  for (const [path, map] of pageMaps) {
+    if (mapsById.has(map.page.id)) {
+      errors.push(`${path}: duplicate page map id '${map.page.id}'`);
+    }
+    mapsById.set(map.page.id, { path, map });
+  }
+  for (const [flowPath, flow] of flows) {
+    const elementsByPage = new Map();
+    const elementOwners = new Map();
+    for (const pageId of flow.pages) {
+      const entry = mapsById.get(pageId);
+      if (!entry) {
+        errors.push(`${flowPath}: references missing page map '${pageId}'`);
+        continue;
+      }
+      const pageElements = new Map();
+      for (const element of entry.map.elements) {
+        if (elementOwners.has(element.id)) {
+          errors.push(`${flowPath}: element id '${element.id}' exists on both ` +
+            `'${elementOwners.get(element.id)}' and '${pageId}'`);
+        }
+        elementOwners.set(element.id, pageId);
+        pageElements.set(element.id, { element, mapPath: entry.path });
+      }
+      elementsByPage.set(pageId, pageElements);
+    }
+    for (const step of [...flow.steps, ...(flow.cleanup ?? [])]) {
+      if (step.target) {
+        validateTarget(flowPath, flow.id, step.id, step.page, step.target,
+          elementsByPage, errors);
+      }
+      for (const assertion of step.expect) {
+        if (!assertion.target) continue;
+        validateTarget(flowPath, flow.id, step.id, assertion.page ?? step.page,
+          assertion.target, elementsByPage, errors);
+      }
+    }
+    if (flow.safety === "read-only") {
+      validateReadOnlyFlow(flowPath, flow, elementsByPage, errors);
+    }
+  }
+}
+
+function validateTarget(flowPath, flowId, stepId, pageId, target, pages, errors) {
+  const entry = pages.get(pageId)?.get(target);
+  if (!entry) {
+    errors.push(`${flowPath}: step '${stepId}' targets '${target}' outside page '${pageId}'`);
+    return;
+  }
+  if (!(entry.element.requiredBy ?? []).includes(flowId)) {
+    errors.push(`${entry.mapPath}: element '${target}' must list flow '${flowId}' in requiredBy`);
+  }
+}
+
+function validateReadOnlyFlow(path, flow, pages, errors) {
+  for (const step of [...flow.steps, ...(flow.cleanup ?? [])]) {
+    if (!step.target || ["goto", "observe"].includes(step.action)) continue;
+    const element = pages.get(step.page)?.get(step.target)?.element;
+    if (element && UNSAFE_IN_READ_ONLY.has(element.safety)) {
+      errors.push(`${path}: read-only flow acts on ${element.safety} element '${step.target}'`);
+    }
+  }
+}
+
+async function main() {
+  try {
+    const paths = parseArgs(process.argv.slice(2));
+    const errors = await validateAssetPaths(paths);
+    if (errors.length) {
+      for (const error of errors) console.error(`ERROR ${error}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log("Assets are valid.");
+  } catch (error) {
+    console.error(`ERROR ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

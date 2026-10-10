@@ -1,0 +1,14 @@
+node_modules/
+.playwright-cli/
+playwright-report/
+test-results/
+blob-report/
+**/.auth/
+**/reports/
+**/evidence/
+**/profiles/
+**/videos/
+**/storage-state*.json
+**/*.trace.zip
+**/screenshots/
+**/traces/

@@ -1,0 +1,42 @@
+schemaVersion: 1
+id: open-login-modal
+title: Open and close the login dialog
+description: Verify the login dialog opens with username, password, and captcha fields, then closes.
+safety: read-only
+pages:
+  - landing
+authentication:
+  mode: none
+preconditions:
+  - The landing page is publicly reachable.
+steps:
+  - id: open-landing
+    page: landing
+    action: goto
+    route: /
+    expect:
+      - type: visible
+        target: login-open-button
+  - id: open-login
+    page: landing
+    action: click
+    target: login-open-button
+    expect:
+      - type: visible
+        target: login-dialog-heading
+      - type: visible
+        target: login-username
+      - type: visible
+        target: login-password
+      - type: visible
+        target: login-captcha
+      - type: no-console-errors
+      - type: no-page-errors
+cleanup:
+  - id: close-login
+    page: landing
+    action: click
+    target: login-close-button
+    expect:
+      - type: hidden
+        target: login-dialog-heading

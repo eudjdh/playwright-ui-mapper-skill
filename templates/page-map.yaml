@@ -1,0 +1,34 @@
+schemaVersion: 1
+page:
+  id: workspace
+  route: /workspace
+  description: Authenticated workspace shell
+  targetAlias: test-system
+  safety: read-only
+signature:
+  title: Workspace
+  landmarks:
+    - strategy: role
+      role: main
+    - strategy: role
+      role: heading
+      name: Workspace
+      exact: true
+elements:
+  - id: primary-navigation
+    intent: Navigate between workspace features
+    locator:
+      strategy: role
+      role: navigation
+      name: Primary
+      exact: true
+    safety: navigation
+    required: true
+    requiredBy:
+      - login-workspace
+variants:
+  - id: narrow-viewport
+    condition: viewport width is below the desktop breakpoint
+    visibilityOverrides:
+      - element: primary-navigation
+        visible: false

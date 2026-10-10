@@ -1,0 +1,24 @@
+{
+  "name": "playwright-ui-mapper-skill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent skill for persistent UI maps and drift-aware Playwright test generation",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "validate:examples": "node scripts/validate-assets.mjs --page-map examples/read-only-workspace/workspace.page.yaml --flow examples/read-only-workspace/login-workspace.flow.yaml --drift-report examples/read-only-workspace/workspace.drift-report.json",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.62.0"
+  }
+}

@@ -1,0 +1,25 @@
+schemaVersion: 1
+id: login-workspace
+title: Reuse authentication and open the workspace
+description: Verify that an authenticated user can reach the workspace shell.
+safety: read-only
+pages:
+  - workspace
+authentication:
+  mode: manual-state
+  statePathEnv: PLAYWRIGHT_STORAGE_STATE
+preconditions:
+  - A valid local storage state was created through manual login.
+steps:
+  - id: open-workspace
+    page: workspace
+    action: goto
+    route: /workspace
+    expect:
+      - type: visible
+        target: primary-navigation
+      - type: url
+        value: /workspace
+      - type: no-page-errors
+      - type: no-console-errors
+      - type: no-failed-requests

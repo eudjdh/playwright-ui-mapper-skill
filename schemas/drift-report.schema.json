@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/playwright-ui-mapper/drift-report.schema.json",
+  "title": "Playwright UI Drift Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "pageId",
+    "verdict",
+    "summary",
+    "changes",
+    "affectedFlows"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "pageId": { "$ref": "#/$defs/id" },
+    "verdict": { "enum": ["no-drift", "safe-update", "review-required"] },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["added", "removed", "changed", "reviewRequired"],
+      "properties": {
+        "added": { "type": "integer", "minimum": 0 },
+        "removed": { "type": "integer", "minimum": 0 },
+        "changed": { "type": "integer", "minimum": 0 },
+        "reviewRequired": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "elementId", "impact", "reason"],
+        "properties": {
+          "kind": {
+            "enum": [
+              "added",
+              "removed",
+              "locator-changed",
+              "safety-changed",
+              "requirement-changed",
+              "intent-changed",
+              "page-signature-changed",
+              "page-safety-changed",
+              "landmark-changed",
+              "variants-changed"
+            ]
+          },
+          "elementId": { "$ref": "#/$defs/id" },
+          "impact": { "enum": ["informational", "safe-structural", "review-required"] },
+          "reason": { "type": "string", "minLength": 1 },
+          "before": {
+            "anyOf": [{ "type": "object" }, { "type": "null" }]
+          },
+          "after": {
+            "anyOf": [{ "type": "object" }, { "type": "null" }]
+          }
+        }
+      }
+    },
+    "affectedFlows": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/id" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    }
+  }
+}

@@ -1,0 +1,28 @@
+schemaVersion: 1
+id: login-workspace
+title: Open the authenticated workspace without writing data
+description: Reuse a manually established state and inspect workspace navigation.
+safety: read-only
+pages:
+  - workspace
+authentication:
+  mode: manual-state
+  statePathEnv: PLAYWRIGHT_STORAGE_STATE
+preconditions:
+  - The account can access the workspace.
+  - The local authentication state has not expired.
+steps:
+  - id: open-workspace
+    page: workspace
+    action: goto
+    route: /workspace
+    expect:
+      - type: visible
+        target: workspace-heading
+      - type: visible
+        target: review-navigation
+      - type: url
+        value: /workspace
+      - type: no-console-errors
+      - type: no-page-errors
+      - type: no-failed-requests

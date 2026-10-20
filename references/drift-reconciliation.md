@@ -7,9 +7,35 @@ observation. It is not automatically a product requirement change.
 
 1. **Signature check:** run before normal generation or maintenance work.
 2. **Failure-directed check:** inspect only the page or component implicated by
-   a failed test.
+   a failed test. `ui-mapper run` resolves the failure to a page and element.
 3. **Scheduled map audit:** periodically revisit mapped pages to detect additive
    changes that do not break existing tests.
+4. **Automated reconcile:** `ui-mapper reconcile` performs modes 1 and 2 in a
+   loop, applies safe changes, regenerates, and re-runs.
+
+## Matching Before Diffing
+
+A raw observation has no stable IDs. Never diff by position or by guessing an
+ID. `observe --merge` aligns the observation to the baseline first:
+
+| Evidence | Confidence |
+|---|---|
+| Same test id | 1.0 |
+| Same href and role | 0.92 |
+| Same role and normalized name | 0.95 |
+| Same landmark plus name similarity ≥ 0.45 | 0.70–0.94 |
+| Role only | ≤ 0.70 |
+| Different non-root landmark | 0 (veto) |
+
+`main` is an application shell, so a more specific observed landmark (`primary`
+navigation) is not treated as a different page area. Matching is one-to-one and
+deterministic. Between 0.6 and 0.8 the match is a candidate and requires review;
+below 0.6 it is unmatched.
+
+Durable facts are inherited from the baseline for matched elements: `intent`,
+`safety`, `required`, `requiredBy`, and `actions`. Only `locator` and `landmark`
+come from the live page. Safety is a human classification, not an observable
+one.
 
 ## Change Classes
 
@@ -17,12 +43,18 @@ observation. It is not automatically a product requirement change.
 |---|---|---|
 | New unreferenced element | informational | Update inventory, report coverage gap |
 | Removed unreferenced element | safe structural | Update inventory |
-| Locator or landmark changed | depends on references | Confirm identity, then update |
+| Locator or landmark changed, unreferenced | safe structural | Update |
+| Locator or landmark changed, referenced, confidence ≥ 0.8, no label assertion | safe structural | Update, regenerate, re-run 3× |
+| Locator or landmark changed, referenced, otherwise | contract risk | Review required |
 | Referenced element removed | contract risk | Review required |
 | New required input | contract risk | Review required |
 | Expected URL or outcome changed | contract risk | Review required |
 | Safety level widened | security risk | Review required |
+| `intent` or `requiredBy` changed | contract risk | Review required |
 | Permission-only visibility | variant | Record variant, do not replace baseline |
+
+Extra landmarks in the observed signature are additive. Only a missing baseline
+landmark, or a changed title/route, is an identity change.
 
 ## Semantic Identity
 
@@ -45,24 +77,31 @@ For every changed element:
    permission, test data, or safety.
 4. Produce a drift report before editing generated tests.
 
-## Safe Automatic Updates
+## Automated Repair Boundary
 
-An Agent may classify a change as a safe update only when:
+`reconcile` may apply a change only when all of these hold:
 
-- The element is not referenced by a flow.
-- The action and observable result are unchanged.
+- The change class is `added`, `removed`, `locator-changed`,
+  `landmark-changed`, or `safety-changed`.
+- Its impact is `informational` or `safe-structural`.
+- For a referenced locator change: match confidence is at least 0.8 **and** no
+  flow assertion of type `text` or `attribute` targets that element.
 - Safety is unchanged or narrower.
 - No assertion is removed, weakened, or broadened.
-- The updated assets validate and all affected tests pass three times.
+- The updated assets validate and the regenerated suite passes three
+  consecutive runs.
 
-Exit code `2` from `diff-page-map.mjs` represents this class.
+The confidence gate and the label-assertion gate exist because a locator change
+on a referenced element is usually a contract question. When the only change is
+a renamed accessible name and nothing asserts that name, the change is safe to
+repair and the three-run verification is the proof. When a flow asserts the old
+text, the test must fail and a human must decide.
 
-A Locator change on a flow-referenced element always enters explicit
-reconciliation, even when the Agent finds strong semantic evidence. This keeps
-historical evidence from silently approving a later, unrelated change. The
-Agent may complete that review with fresh evidence, update the map, and rerun
-the affected tests; human input is required only when the product contract is
-ambiguous.
+A repair whose verification fails is never retried into a green state. The loop
+stops after `--max-rounds` and reports `needs-human`.
+
+`diff-page-map.mjs` exit code `2` represents the safe class; `reconcile` reports
+`0` for `healthy` or `repaired` and `1` for `needs-human`.
 
 ## Review-Required Updates
 
@@ -75,10 +114,18 @@ Do not automatically:
 - Turn a write or destructive action into a read-only classification.
 - Add `first()`, `nth()`, broad text matching, or CSS classes to force a match.
 
-Exit code `1` represents this class.
+Exit code `1` from `diff-page-map.mjs` represents this class.
 
 ## Reconciliation Output
 
 Preserve normalized findings in a drift report. Raw evidence belongs in an
 ignored directory. Git history is the audit trail for accepted page-map and
 flow changes; avoid changing committed timestamps on every successful run.
+
+Each report includes:
+
+- `matched`: element ID, observed ID, confidence, and evidence.
+- `changes`: kind, impact, reason, before/after.
+- `affectedFlows`: flows that reference the changed page or elements.
+- `applyResult` when a repair was attempted: applied, regenerated, rounds, and
+  the final verdict.

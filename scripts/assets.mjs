@@ -9,6 +9,7 @@ const SCHEMA_FILES = {
   pageMap: new URL("../schemas/page-map.schema.json", import.meta.url),
   flow: new URL("../schemas/flow.schema.json", import.meta.url),
   driftReport: new URL("../schemas/drift-report.schema.json", import.meta.url),
+  draftPageMap: new URL("../schemas/draft-page-map.schema.json", import.meta.url),
 };
 
 let validatorsPromise;

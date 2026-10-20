@@ -2,33 +2,53 @@ schemaVersion: 1
 page:
   id: workspace
   route: /workspace
-  description: Authenticated workspace shell
-  targetAlias: test-system
+  description: Replace with one sentence about this page
+  targetAlias: example-system
   safety: read-only
 signature:
-  title: Workspace
+  title: Example Workspace
   landmarks:
     - strategy: role
       role: main
-    - strategy: role
-      role: heading
-      name: Workspace
       exact: true
-elements:
-  - id: primary-navigation
-    intent: Navigate between workspace features
-    locator:
-      strategy: role
+    - strategy: role
       role: navigation
       name: Primary
       exact: true
-    safety: navigation
+elements:
+  - id: main
+    intent: Identify the application shell
+    locator:
+      strategy: role
+      role: main
+      exact: true
+      unique: true
+    safety: read-only
+  - id: workspace-heading
+    intent: Identify the workspace
+    locator:
+      strategy: role
+      role: heading
+      name: Workspace
+      exact: true
+      unique: true
+    landmark: main
+    safety: read-only
     required: true
     requiredBy:
       - login-workspace
-variants:
-  - id: narrow-viewport
-    condition: viewport width is below the desktop breakpoint
-    visibilityOverrides:
-      - element: primary-navigation
-        visible: false
+  - id: review-navigation
+    intent: Navigate to the review queue
+    locator:
+      strategy: role
+      role: link
+      name: Review
+      exact: true
+      unique: true
+    landmark: main
+    safety: navigation
+    actions:
+      - click
+    required: true
+    requiredBy:
+      - login-workspace

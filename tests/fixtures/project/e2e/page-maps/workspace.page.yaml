@@ -1,0 +1,64 @@
+schemaVersion: 1
+page:
+  id: workspace
+  route: /
+  description: Fixture workspace with one navigation link and one write action
+  safety: read-only
+signature:
+  title: Example Workspace
+  landmarks:
+    - strategy: role
+      role: main
+      exact: true
+elements:
+  - id: main
+    intent: Identify the authenticated workspace shell
+    locator:
+      strategy: role
+      role: main
+      exact: true
+      unique: true
+    safety: read-only
+  - id: workspace-heading
+    intent: Identify the workspace
+    locator:
+      strategy: role
+      role: heading
+      name: Workspace
+      exact: true
+      unique: true
+    landmark: main
+    safety: read-only
+    required: true
+    requiredBy:
+      - open-workspace
+      - form-login
+      - noisy-warning
+  - id: review-navigation
+    intent: Navigate to the review queue
+    locator:
+      strategy: role
+      role: link
+      name: Review
+      exact: true
+      unique: true
+    landmark: main
+    safety: navigation
+    actions:
+      - click
+    required: true
+    requiredBy:
+      - open-workspace
+  - id: create-record
+    intent: Create a new record
+    locator:
+      strategy: role
+      role: button
+      name: Create
+      exact: true
+      unique: true
+    landmark: main
+    safety: write
+    actions:
+      - click
+    required: false

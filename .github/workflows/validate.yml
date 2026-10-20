@@ -8,7 +8,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  validate:
+    name: Unit tests and generated-asset check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,3 +20,17 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run validate:examples
+      - run: npm run check:example
+
+  browser:
+    name: Browser integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser

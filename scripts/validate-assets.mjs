@@ -11,11 +11,12 @@ import {
 const UNSAFE_IN_READ_ONLY = new Set(["write", "destructive", "resource-intensive"]);
 
 export function parseArgs(argv) {
-  const out = { pageMaps: [], flows: [], driftReports: [] };
+  const out = { pageMaps: [], flows: [], driftReports: [], drafts: [] };
   const names = {
     "--page-map": "pageMaps",
     "--flow": "flows",
     "--drift-report": "driftReports",
+    "--draft": "drafts",
   };
   for (let index = 0; index < argv.length; index += 2) {
     const key = names[argv[index]];
@@ -25,8 +26,8 @@ export function parseArgs(argv) {
     }
     out[key].push(value);
   }
-  if (!out.pageMaps.length && !out.flows.length && !out.driftReports.length) {
-    throw new Error("Provide at least one --page-map, --flow, or --drift-report");
+  if (!out.pageMaps.length && !out.flows.length && !out.driftReports.length && !out.drafts.length) {
+    throw new Error("Provide at least one --page-map, --flow, --drift-report, or --draft");
   }
   return out;
 }
@@ -34,9 +35,10 @@ export function parseArgs(argv) {
 export async function validateAssetPaths(paths) {
   const compiled = await validators();
   const errors = [];
-  const pageMaps = await loadMany(paths.pageMaps, compiled.pageMap, errors);
-  const flows = await loadMany(paths.flows, compiled.flow, errors);
-  await loadMany(paths.driftReports, compiled.driftReport, errors);
+  const pageMaps = await loadMany(paths.pageMaps ?? [], compiled.pageMap, errors);
+  const flows = await loadMany(paths.flows ?? [], compiled.flow, errors);
+  await loadMany(paths.driftReports ?? [], compiled.driftReport, errors);
+  await loadMany(paths.drafts ?? [], compiled.draftPageMap, errors);
 
   for (const [path, map] of pageMaps) validatePageMap(path, map, errors);
   for (const [path, flow] of flows) validateFlow(path, flow, errors);
@@ -92,6 +94,8 @@ export function validateFlowValue(path, flow) {
 
 function validateFlow(path, flow, errors) {
   errors.push(...uniqueById(flow.steps, `${path}: steps`));
+  errors.push(...uniqueById(flow.allow ?? [], `${path}: allow`));
+  validateAllowRules(path, flow.allow ?? [], errors);
   for (const step of [...flow.steps, ...(flow.cleanup ?? [])]) {
     if (!flow.pages.includes(step.page)) {
       errors.push(`${path}: step '${step.id}' references undeclared page '${step.page}'`);
@@ -99,7 +103,7 @@ function validateFlow(path, flow, errors) {
     if (step.action === "goto" && !step.route) {
       errors.push(`${path}: goto step '${step.id}' requires route`);
     }
-    if (!["goto", "observe"].includes(step.action) && !step.target) {
+    if (!["goto", "observe", "press"].includes(step.action) && !step.target) {
       errors.push(`${path}: ${step.action} step '${step.id}' requires target`);
     }
     validateStepShape(path, step, errors);
@@ -111,6 +115,24 @@ function validateFlow(path, flow, errors) {
     }
   }
   validateAuthentication(path, flow.authentication, errors);
+}
+
+const CATCH_ALL_PATTERNS = new Set([".*", "^.*$", "(.*)", "^.*", ".*$", "/.*/"]);
+
+function validateAllowRules(path, rules, errors) {
+  for (const rule of rules) {
+    if (CATCH_ALL_PATTERNS.has(rule.pattern.trim())) {
+      errors.push(`${path}: allow rule '${rule.id}' must not suppress every ${rule.kind} entry`);
+    }
+    try {
+      new RegExp(rule.pattern);
+    } catch (error) {
+      errors.push(`${path}: allow rule '${rule.id}' has an invalid pattern: ${error.message}`);
+    }
+    if (rule.kind !== "request" && rule.status !== undefined) {
+      errors.push(`${path}: allow rule '${rule.id}' only accepts status for request rules`);
+    }
+  }
 }
 
 function validateStepShape(path, step, errors) {
@@ -126,7 +148,7 @@ function validateStepShape(path, step, errors) {
       typeof step.value !== "string") {
     errors.push(`${path}: ${step.action} step '${step.id}' requires a string value`);
   }
-  if (["goto", "click", "check", "uncheck", "observe"].includes(step.action) &&
+  if (["goto", "click", "check", "uncheck", "observe", "hover"].includes(step.action) &&
       (hasValue || hasEnv)) {
     errors.push(`${path}: ${step.action} step '${step.id}' does not accept a value`);
   }
@@ -136,16 +158,30 @@ function validateStepShape(path, step, errors) {
   if (step.action === "goto" && step.target) {
     errors.push(`${path}: goto step '${step.id}' does not accept target`);
   }
+  if (step.soft && step.expect.some((assertion) => assertion.type.startsWith("no-"))) {
+    errors.push(`${path}: step '${step.id}' cannot soften diagnostic assertions`);
+  }
 }
 
 function validateAssertion(path, stepId, assertion, errors) {
-  const targetTypes = new Set(["visible", "hidden", "text", "count", "attribute"]);
+  const targetTypes = new Set(["visible", "hidden", "focused", "text", "count", "attribute"]);
   const valueTypes = new Set(["url", "text", "count", "attribute"]);
+  const matchTypes = new Set(["url", "text", "attribute"]);
   if (targetTypes.has(assertion.type) && !assertion.target) {
     errors.push(`${path}: ${assertion.type} assertion in '${stepId}' requires target`);
   }
   if (valueTypes.has(assertion.type) && assertion.value === undefined) {
     errors.push(`${path}: ${assertion.type} assertion in '${stepId}' requires value`);
+  }
+  if (assertion.match !== undefined && !matchTypes.has(assertion.type)) {
+    errors.push(`${path}: match is not supported by ${assertion.type} assertion in '${stepId}'`);
+  }
+  if (assertion.match === "regex" && typeof assertion.value === "string") {
+    try {
+      new RegExp(assertion.value);
+    } catch (error) {
+      errors.push(`${path}: regex assertion in '${stepId}' is invalid: ${error.message}`);
+    }
   }
   if (assertion.type === "count" && typeof assertion.value !== "number") {
     errors.push(`${path}: count assertion in '${stepId}' requires a numeric value`);
@@ -165,7 +201,7 @@ function validateAssertion(path, stepId, assertion, errors) {
       (assertion.target || assertion.value !== undefined || assertion.attribute)) {
     errors.push(`${path}: ${assertion.type} assertion in '${stepId}' accepts no operands`);
   }
-  if (["visible", "hidden"].includes(assertion.type) &&
+  if (["visible", "hidden", "focused"].includes(assertion.type) &&
       (assertion.value !== undefined || assertion.attribute)) {
     errors.push(`${path}: ${assertion.type} assertion in '${stepId}' accepts only target`);
   }
@@ -181,9 +217,22 @@ function validateAuthentication(path, authentication, errors) {
   if (authentication.mode === "manual-state" && !authentication.statePathEnv) {
     errors.push(`${path}: manual-state authentication requires statePathEnv`);
   }
-  if (authentication.mode === "form-env" &&
-      (!authentication.usernameEnv || !authentication.passwordEnv)) {
-    errors.push(`${path}: form-env authentication requires usernameEnv and passwordEnv`);
+  if (authentication.mode === "form-env") {
+    if (!authentication.usernameEnv || !authentication.passwordEnv) {
+      errors.push(`${path}: form-env authentication requires usernameEnv and passwordEnv`);
+    }
+    if (!authentication.login) {
+      errors.push(`${path}: form-env authentication requires a login block`);
+    }
+  }
+  if (authentication.mode !== "form-env" && authentication.login) {
+    errors.push(`${path}: login block is only valid for form-env authentication`);
+  }
+  if (authentication.mode === "api-setup") {
+    errors.push(`${path}: api-setup authentication is not supported yet; use manual-state or form-env`);
+  }
+  for (const assertion of authentication.login?.success ?? []) {
+    validateAssertion(path, "login.success", assertion, errors);
   }
 }
 
@@ -219,6 +268,7 @@ function validateReferences(pageMaps, flows, errors) {
       if (step.target) {
         validateTarget(flowPath, flow.id, step.id, step.page, step.target,
           elementsByPage, errors);
+        validateActionCompatibility(flowPath, step, elementsByPage, errors);
       }
       for (const assertion of step.expect) {
         if (!assertion.target) continue;
@@ -243,6 +293,27 @@ function validateTarget(flowPath, flowId, stepId, pageId, target, pages, errors)
   }
 }
 
+const ACTION_REQUIREMENT = {
+  click: "click",
+  fill: "fill",
+  check: "check",
+  uncheck: "check",
+  select: "select",
+  press: "press",
+  hover: "hover",
+};
+
+function validateActionCompatibility(flowPath, step, pages, errors) {
+  const required = ACTION_REQUIREMENT[step.action];
+  if (!required) return;
+  const element = pages.get(step.page)?.get(step.target)?.element;
+  if (!element?.actions?.length) return;
+  if (!element.actions.includes(required)) {
+    errors.push(`${flowPath}: step '${step.id}' performs ${step.action} on element ` +
+      `'${step.target}' which declares actions [${element.actions.join(", ")}]`);
+  }
+}
+
 function validateReadOnlyFlow(path, flow, pages, errors) {
   for (const step of [...flow.steps, ...(flow.cleanup ?? [])]) {
     if (!step.target || ["goto", "observe"].includes(step.action)) continue;
@@ -253,9 +324,9 @@ function validateReadOnlyFlow(path, flow, pages, errors) {
   }
 }
 
-async function main() {
+export async function main(argv = process.argv.slice(2)) {
   try {
-    const paths = parseArgs(process.argv.slice(2));
+    const paths = parseArgs(argv);
     const errors = await validateAssetPaths(paths);
     if (errors.length) {
       for (const error of errors) console.error(`ERROR ${error}`);

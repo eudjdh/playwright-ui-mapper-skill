@@ -1,0 +1,37 @@
+schemaVersion: 1
+id: form-login
+title: Sign in with environment credentials
+safety: read-only
+pages:
+  - workspace
+authentication:
+  mode: form-env
+  usernameEnv: FIXTURE_USER
+  passwordEnv: FIXTURE_PASS
+  login:
+    route: /login.html
+    username:
+      strategy: label
+      value: Email
+      exact: true
+    password:
+      strategy: label
+      value: Password
+      exact: true
+    submit:
+      strategy: role
+      role: button
+      name: Sign in
+      exact: true
+    success:
+      - type: visible
+        target: workspace-heading
+steps:
+  - id: open
+    page: workspace
+    action: goto
+    route: /
+    expect:
+      - type: visible
+        target: workspace-heading
+      - type: no-console-errors

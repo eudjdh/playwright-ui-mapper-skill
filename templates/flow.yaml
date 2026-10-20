@@ -9,7 +9,13 @@ authentication:
   mode: manual-state
   statePathEnv: PLAYWRIGHT_STORAGE_STATE
 preconditions:
-  - A valid local storage state was created through manual login.
+  - A valid local storage state was created by `ui-mapper auth login`.
+allow:
+  - id: optional-font
+    kind: request
+    pattern: 'GET\s+/fonts/.*'
+    status: 404
+    reason: The optional brand font is not shipped to the test environment
 steps:
   - id: open-workspace
     page: workspace
@@ -17,7 +23,9 @@ steps:
     route: /workspace
     expect:
       - type: visible
-        target: primary-navigation
+        target: workspace-heading
+      - type: visible
+        target: review-navigation
       - type: url
         value: /workspace
       - type: no-page-errors

@@ -1,0 +1,18 @@
+schemaVersion: 1
+id: noisy-warning
+title: Keep passing while surfacing console warnings
+description: Exercises the WARN verdict without weakening assertions.
+safety: read-only
+pages:
+  - workspace
+authentication:
+  mode: none
+steps:
+  - id: open
+    page: workspace
+    action: goto
+    route: /?warn=1
+    expect:
+      - type: visible
+        target: workspace-heading
+      - type: no-console-errors

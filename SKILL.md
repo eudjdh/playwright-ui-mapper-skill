@@ -1,111 +1,193 @@
 ---
 name: playwright-ui-mapper
-description: Explore web UI with Playwright, persist reusable page maps, and generate or repair page-specific Playwright tests. Use when a task mentions UI exploration, page mapping, Playwright test generation, selector drift, changed buttons or fields, or maintaining E2E tests after UI changes.
+description: Explore web UI with Playwright, persist reusable page maps, generate deterministic Playwright tests, verify them with evidence, and repair UI drift automatically. Use when a task mentions UI exploration, page mapping, Playwright test generation, selector drift, changed buttons or fields, or maintaining E2E tests after UI changes.
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.2.0"
   domain: quality
   output-format: yaml-and-typescript
 ---
 
 # Playwright UI Mapper
 
-Build durable UI knowledge before writing tests. Treat page maps as reusable
-observations, flow files as intended behavior, and Playwright specs as executable
-outputs. Never rewrite an expectation merely to match the current UI.
+Persist UI knowledge, then compile it into executable tests. The pipeline keeps
+three facts separate and never lets one silently overwrite another:
 
-## Required Inputs
+| Asset | Answers |
+|---|---|
+| `page-map.yaml` | What the page looks like and how to locate its elements |
+| `flow.yaml` | What the product flow must do and how success is judged |
+| `*.spec.ts` | Generated output — how to execute the flow |
 
-Collect these before opening a browser:
+## Invariants
 
-- Target base URL through configuration, never in this skill.
-- Page or user flow to cover.
-- Authentication mode and runtime credential source.
-- Safety boundary: `read-only`, `isolated-write`, or `full-flow`.
-- Output directory for page maps, flows, tests, and ignored evidence.
+1. Generated specs are build artifacts. Never hand-edit them; change the flow
+   and regenerate. `generate --check` fails on drift in CI.
+2. Never weaken or rewrite an assertion to match the current UI. If the product
+   contract changed, report it instead.
+3. Commit page maps, flows, and generated specs. Ignore evidence, drafts,
+   storage state, profiles, traces, and screenshots.
+4. Default to `read-only`. Widen the boundary only with explicit approval.
+5. The generator fails loudly. It never emits `nth()`, `first()`, CSS fallbacks,
+   `waitForTimeout()`, or a looser locator than the page map declares.
 
-Default to `read-only`. Ask before widening the boundary.
+## Commands
 
-## Workflow
+Run from the skill directory as `node scripts/cli.mjs <command>`, or install the
+`ui-mapper` bin with `npm link`. Every command accepts `--root <target-project>`,
+which defaults to the current directory.
 
-1. Search the target project for matching `page-maps/*.yaml` and
-   `flows/*.yaml` before using browser exploration tools.
-2. Validate existing assets with `scripts/validate-assets.mjs`, then confirm
-   the current browser page still matches the persisted page signature. If both
-   checks pass, use the assets directly and do not rediscover the layout.
-3. If assets are absent or stale, read
-   `references/exploration-protocol.md` and
-   `references/playwright-tool-adapters.md`, then explore only the requested
-   scope.
-4. Identify elements by semantics: role, accessible name, label, placeholder,
-   test id, or stable href. Never persist snapshot refs, coordinates, generated
-   CSS classes, or positional selectors.
-5. Write or update a page map using `schemas/page-map.schema.json`. Keep stable
-   element IDs based on intent even when visible text or location changes.
-6. Write the intended behavior separately using `schemas/flow.schema.json`.
-   A page observation is not a product requirement.
-7. Read `references/generation-rules.md`, then generate a Playwright TypeScript
-   spec. Use web-first assertions and observable waits; never use
-   `waitForTimeout()`.
-8. Run the generated test at least three times. Capture trace, screenshot,
-   console errors, page errors, and failed requests on failure.
-9. When the UI differs, read `references/drift-reconciliation.md`. Re-explore
-   only the affected page or component and produce a drift report.
-10. Apply safe structural updates, validate all assets, regenerate affected
-     tests, and run them three times again.
+| Command | Purpose | Needs browser |
+|---|---|---|
+| `validate` | Validate page maps, flows, drafts, and drift reports | no |
+| `generate` | Render flows into specs; `--check` verifies they are current | no |
+| `run` | Execute specs 3x, collect evidence, produce a verdict | yes |
+| `observe` | Capture a semantic inventory draft from one route | yes |
+| `auth` | `login`, `check`, or `clear` authentication state | yes |
+| `diff` | Compare two page maps (`0` none, `1` review, `2` safe update) | no |
+| `reconcile` | Observe → diff → apply safe drift → regenerate → re-run | yes |
 
-## Asset Placement
+Required environment: `BASE_URL` for browser commands, plus the credential
+variables named by each flow's `authentication` block.
 
-Prefer this target-project layout unless the project already has an E2E
-convention:
+Target layout (defaults, overridable in `e2e/ui-mapper.json`):
 
-- `e2e/page-maps/` for `*.page.yaml` files.
-- `e2e/flows/` for `*.flow.yaml` files.
-- `e2e/tests/` for generated `*.spec.ts` files.
-- `e2e/reports/` for drift reports and non-secret summaries.
-- `e2e/evidence/` for ignored screenshots, traces, snapshots, and network logs.
-- `e2e/.auth/` for ignored storage state and browser profiles.
-
-Run generated specs at least three consecutive times, for example:
-
-```bash
-npx playwright test e2e/tests/login-workspace.spec.ts --repeat-each=3
+```text
+e2e/
+├── page-maps/*.page.yaml
+├── flows/*.flow.yaml
+├── tests/*.spec.ts          # generated
+├── tests/*.auth.setup.ts    # generated for form-env flows
+├── support/ui-mapper-runtime.ts  # vendored once
+├── reports/*.drift-report.json   # ignored
+├── evidence/<runId>/             # ignored
+└── .auth/                        # ignored
 ```
 
-## Update Policy
+## Phase 0: Declare
 
-Automatically update a page map only when semantic identity is confirmed and
-the intended behavior is unchanged. Examples include an element moving or a
-label changing while its stable href, role, landmark, and outcome remain the
-same.
+Collect before opening a browser:
 
-Require review when:
+- Target base URL through the environment, never in committed assets.
+- Pages and flows to cover.
+- Authentication mode: `none`, `manual-state`, `form-env`.
+- Safety boundary: `read-only`, `isolated-write`, or `full-flow`.
+- One descriptive alias for the target system.
 
-- An element used by a flow was removed.
-- A new required field appeared.
-- The action outcome or URL changed.
-- Authentication, permissions, or safety classification changed.
-- More than one replacement candidate is plausible.
-- Updating would remove or weaken an assertion.
+## Phase 1: Observe and author
 
-New unrelated controls may update the page inventory and create a coverage-gap
-notice. They do not automatically become test requirements.
+If matching assets exist, validate them and confirm the live page still matches
+the persisted signature before re-exploring. See
+`references/exploration-protocol.md`.
 
-## Safety Rules
+```bash
+ui-mapper observe --page workspace --route /workspace [--headed] [--merge]
+```
 
-- Read `references/security-boundaries.md` before handling authentication or
-  performing writes.
-- Never commit credentials, storage state, screenshots containing sensitive
-  data, uploaded documents, traces, or raw browser profiles.
-- In `read-only` mode, do not submit forms, upload files, trigger AI jobs,
-  mutate settings, create records, or delete data.
-- Browser exploration tools discover the UI. Generated test files must use
-  `@playwright/test` and must not depend on temporary exploration refs.
-- If a product contract may have changed, report the ambiguity instead of
-  making the test pass.
+`observe` writes `e2e/page-maps/workspace.draft.yaml` (ignored) and raw ARIA
+evidence. In `--merge` mode it also aligns the observation to the existing map
+and writes an `observed.page.yaml` for audit.
 
-## Completion Criteria
+The agent now does the only work that needs judgement: assign stable
+intent-based element IDs, keep `intent` and `safety` meaningful, add
+`actions`, and write the flow's expected outcomes. Never persist snapshot refs,
+coordinates, generated classes, positional selectors, or `unique: false`.
 
-The task is complete only when page maps and flows validate, the generated test
-runs three consecutive times, no safety boundary was crossed, and a fresh agent
-can execute the test from persisted assets without a full layout exploration.
+A page observation is not a product requirement. Expected outcomes belong in the
+flow, not inferred from what the page happens to do.
+
+## Phase 2: Generate
+
+```bash
+ui-mapper generate
+ui-mapper generate --check   # CI gate
+```
+
+The generator is deterministic: same assets and generator version produce the
+same file. Each step becomes a `test.step("[flow/step] intent")`, which lets
+`run` map a failure straight back to a page element.
+
+`no-console-errors`, `no-page-errors`, and `no-failed-requests` are evaluated
+through the vendored diagnostics fixture. They are cursor-based: each assertion
+reports only diagnostics produced since the previous assertion of that kind.
+Known noise is suppressed with narrow `allow` rules that require a reason.
+
+## Phase 3: Run
+
+```bash
+ui-mapper run [--repeat 3] [--headed]
+```
+
+Verdicts:
+
+| Verdict | Meaning |
+|---|---|
+| `pass` | Every test passed and no new console warnings |
+| `warn` | Tests passed, but the runtime recorded console warnings |
+| `fail` | At least one test failed |
+
+Every run writes `e2e/evidence/<runId>/manifest.json`: git SHA, command, per-test
+status, failed steps resolved to `flowId`/`stepId`/`elementId`, warnings, and the
+raw Playwright JSON report. Failure evidence is the input to the next phase.
+
+`--update-baseline` writes `allow-suggestions.yaml` next to the evidence. It
+never edits a flow: a human must supply the reason.
+
+## Phase 4: Reconcile
+
+```bash
+ui-mapper reconcile [--dry-run] [--max-rounds 3]
+```
+
+The loop observes each target page, aligns the observation to stable element IDs,
+diffs, applies only safe changes, regenerates, and re-runs.
+
+Auto-applied: new unreferenced elements, removed unreferenced elements, locator
+or landmark changes with match confidence ≥ 0.8 **and** no flow assertion that
+depends on the changed label, and narrowed safety classifications.
+
+Review required: removed referenced elements, new required fields, changed
+outcomes or URLs, widened safety, `intent` or `requiredBy` changes, and
+ambiguous matches. Reconciliation stops and writes the drift report.
+
+A referenced locator change is never accepted just to make a test green. It is
+accepted only when no assertion depends on the changed label, and the repaired
+suite must pass three consecutive runs.
+
+## What remains manual, and why
+
+| Step | Why it cannot be automated |
+|---|---|
+| Choosing flows worth testing | Product judgement |
+| Naming elements and writing `intent` | Semantic identity, not observation |
+| Classifying safety | Risk acceptance |
+| Resolving ambiguous locators | The page does not contain the answer |
+| Reviewing drift reports with `review-required` | Contract change needs a decision |
+
+Do not turn these into silent fallbacks. A loud ambiguity is a correct outcome.
+
+## Known limitations
+
+- `api-setup` authentication is rejected by the validator; use `manual-state` or
+  `form-env`.
+- Only the top-level document is mapped; iframe content is out of scope.
+- Locators are role, label, test id, placeholder, text, or stable `href`. There
+  is no CSS or XPath escape hatch by design.
+- `ariaSnapshot` requires Playwright ≥ 1.49.
+
+## Safety
+
+- Never commit credentials, storage state, drafts, screenshots, traces, or raw
+  browser profiles.
+- Plan-mode discovery may log in manually in a headed browser; CI must use
+  environment credentials or a pre-issued state file.
+- In `read-only` mode, do not submit forms, upload files, trigger jobs, or
+  mutate data. Widen only with explicit approval and isolated test data.
+- Evidence may contain customer data. Apply the target organization's retention
+  policy; it is ignored by git but not by backups.
+
+## Completion criteria
+
+The task is complete only when assets validate, `generate --check` passes, the
+suite passes three consecutive runs, no safety boundary was crossed, and a fresh
+agent can reproduce the result from committed assets without re-exploring the UI.

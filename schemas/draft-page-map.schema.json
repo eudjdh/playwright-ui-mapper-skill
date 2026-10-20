@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/playwright-ui-mapper/draft-page-map.schema.json",
+  "title": "Playwright UI Draft Page Map",
+  "description": "Observation output before semantic identity is confirmed. Drafts are ignored by git and never consumed by the generator.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "page", "signature", "elements"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "route"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "route": { "type": "string", "minLength": 1 },
+        "targetAlias": { "$ref": "#/$defs/id" }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["landmarks"],
+      "properties": {
+        "title": { "type": "string" },
+        "landmarks": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/locator" }
+        }
+      }
+    },
+    "elements": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/draftElement" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+    },
+    "safety": {
+      "enum": [
+        "read-only",
+        "navigation",
+        "write",
+        "destructive",
+        "resource-intensive"
+      ]
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": {
+          "enum": ["role", "label", "testId", "placeholder", "text", "href"]
+        },
+        "role": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 },
+        "exact": { "type": "boolean", "default": true },
+        "unique": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "strategy": { "const": "role" } } },
+          "then": {
+            "properties": { "role": true },
+            "required": ["role"]
+          },
+          "else": {
+            "properties": { "value": true },
+            "required": ["value"]
+          }
+        }
+      ]
+    },
+    "draftElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proposedId", "role", "locator", "safetyGuess", "confidence"],
+      "properties": {
+        "proposedId": { "$ref": "#/$defs/id" },
+        "role": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "locator": { "$ref": "#/$defs/locator" },
+        "landmark": { "$ref": "#/$defs/id" },
+        "safetyGuess": { "$ref": "#/$defs/safety" },
+        "confidence": { "enum": ["high", "medium", "low"] },
+        "matches": { "type": "integer", "minimum": 0 },
+        "notes": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

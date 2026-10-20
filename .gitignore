@@ -11,3 +11,14 @@ blob-report/
 **/*.trace.zip
 **/screenshots/
 **/traces/
+**/*.draft.yaml
+**/*.observed.page.yaml
+
+# Integration-test scratch space and generated fixture outputs
+tests/fixtures/.tmp/
+tests/fixtures/project/e2e/tests/
+tests/fixtures/project/e2e/support/
+
+# Keep the documented example assets visible even though target projects ignore them
+!examples/**/reports/
+!examples/**/reports/**

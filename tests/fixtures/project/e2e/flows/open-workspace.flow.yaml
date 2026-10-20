@@ -1,0 +1,24 @@
+schemaVersion: 1
+id: open-workspace
+title: Open the fixture workspace
+description: Read-only navigation check used by the browser integration tests.
+safety: read-only
+pages:
+  - workspace
+authentication:
+  mode: none
+steps:
+  - id: open
+    page: workspace
+    action: goto
+    route: /
+    expect:
+      - type: visible
+        target: workspace-heading
+      - type: visible
+        target: review-navigation
+      - type: url
+        value: /
+      - type: no-console-errors
+      - type: no-page-errors
+      - type: no-failed-requests

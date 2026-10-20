@@ -27,6 +27,38 @@
         "reviewRequired": { "type": "integer", "minimum": 0 }
       }
     },
+    "matched": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["elementId", "observedId", "confidence"],
+        "properties": {
+          "elementId": { "$ref": "#/$defs/id" },
+          "observedId": { "$ref": "#/$defs/id" },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+          "evidence": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "applyResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["applied", "regenerated", "rounds", "verdict"],
+      "properties": {
+        "applied": { "type": "boolean" },
+        "regenerated": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "rounds": { "type": "integer", "minimum": 0 },
+        "verdict": { "enum": ["healthy", "repaired", "needs-human"] }
+      }
+    },
     "changes": {
       "type": "array",
       "items": {
@@ -45,7 +77,8 @@
               "page-signature-changed",
               "page-safety-changed",
               "landmark-changed",
-              "variants-changed"
+              "variants-changed",
+              "ambiguous-match"
             ]
           },
           "elementId": { "$ref": "#/$defs/id" },

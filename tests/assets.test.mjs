@@ -10,15 +10,15 @@ import { validateAssetPaths } from "../scripts/validate-assets.mjs";
 const ROOT = resolve(import.meta.dirname, "..");
 const EXAMPLE_MAP = resolve(
   ROOT,
-  "examples/read-only-workspace/workspace.page.yaml",
+  "examples/read-only-workspace/e2e/page-maps/workspace.page.yaml",
 );
 const EXAMPLE_FLOW = resolve(
   ROOT,
-  "examples/read-only-workspace/login-workspace.flow.yaml",
+  "examples/read-only-workspace/e2e/flows/login-workspace.flow.yaml",
 );
 const EXAMPLE_DRIFT_REPORT = resolve(
   ROOT,
-  "examples/read-only-workspace/workspace.drift-report.json",
+  "examples/read-only-workspace/e2e/reports/workspace.drift-report.json",
 );
 
 test("example assets validate", async () => {
@@ -79,15 +79,26 @@ test("unconfirmed locator drift on a used element requires review", () => {
 test("page signature changes require review", () => {
   const baseline = mapWith();
   const observed = mapWith();
-  observed.signature.landmarks.push({
-    strategy: "role",
-    role: "heading",
-    name: "Different page",
-  });
+  observed.signature.landmarks = [];
 
   const report = diffPageMaps(baseline, observed);
   assert.equal(report.verdict, "review-required");
   assert.equal(report.changes[0].kind, "page-signature-changed");
+});
+
+test("additional landmarks are additive observations, not identity changes", () => {
+  const baseline = mapWith();
+  const observed = mapWith();
+  observed.signature.landmarks.push({
+    strategy: "role",
+    role: "navigation",
+    name: "Primary",
+    unique: true,
+  });
+
+  const report = diffPageMaps(baseline, observed);
+  assert.equal(report.verdict, "no-drift");
+  assert.equal(report.changes.length, 0);
 });
 
 test("weakening a required element requires review", () => {

@@ -27,6 +27,13 @@ line example, or report.
 
 Manual login is a discovery bootstrap, not a CI authentication strategy.
 
+Prefer the vendored `auth` command over ad-hoc scripts:
+
+```bash
+ui-mapper auth login --flow <flow-id>     # form-env, or headed manual login
+ui-mapper auth check --flow <flow-id>     # is the saved state still accepted?
+```
+
 ## 3. Capture The Page Signature
 
 For every mapped page, record enough independent landmarks to distinguish it
@@ -40,11 +47,22 @@ from loading, error, unauthorized, and neighboring pages:
 
 Do not make every visible control part of the signature. A signature should
 detect that the wrong page loaded without becoming noisy when optional controls
-are added.
+are added. The diff treats extra observed landmarks as additive; only a missing
+baseline landmark or a changed title/route is an identity change.
 
 ## 4. Build The Semantic Inventory
 
-Use Playwright accessibility snapshots or equivalent role-based inspection.
+Prefer the vendored observer, which uses the accessibility snapshot and never
+persists snapshot refs:
+
+```bash
+ui-mapper observe --page <id> --route <route> [--headed] [--merge]
+```
+
+It writes `e2e/page-maps/<id>.draft.yaml` plus raw ARIA evidence. In `--merge`
+mode it aligns the observation to the existing map and writes
+`observed.page.yaml`, which is the only supported input for reconciliation.
+
 For each relevant element record:
 
 - Stable intent-based ID.
@@ -52,6 +70,7 @@ For each relevant element record:
 - Locator strategy and value.
 - Nearest stable landmark.
 - Safety classification.
+- Declared `actions`, so the generator can reject `fill` on a link.
 - Visibility variants.
 - Flows that depend on it.
 
@@ -65,7 +84,8 @@ Locator preference:
    structural selector.
 
 Never persist browser-tool snapshot refs such as `e14`, coordinates, generated
-CSS classes, DOM indexes, or `nth()` selectors.
+CSS classes, DOM indexes, or `nth()` selectors. A draft element with
+`unique: false` must be resolved before generation; the generator refuses it.
 
 ## 5. Model Variants
 
@@ -84,7 +104,8 @@ removed.
 
 Keep raw snapshots, screenshots, console logs, and network logs in ignored
 evidence directories. Persist only the normalized map and flow in source
-control. Evidence may contain sensitive data.
+control. Evidence may contain sensitive data. Drafts (`*.draft.yaml`) and
+observed maps (`*.observed.page.yaml`) are derived and ignored by default.
 
 ## 7. Stop Conditions
 

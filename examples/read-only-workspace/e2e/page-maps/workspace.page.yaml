@@ -22,6 +22,7 @@ elements:
       role: heading
       name: Workspace
       exact: true
+      unique: true
     safety: read-only
     required: true
     requiredBy:
@@ -33,7 +34,10 @@ elements:
       role: link
       name: Review
       exact: true
+      unique: true
     safety: navigation
+    actions:
+      - click
     required: true
     requiredBy:
       - login-workspace
@@ -44,7 +48,10 @@ elements:
       role: button
       name: Create
       exact: true
+      unique: true
     safety: write
+    actions:
+      - click
     required: false
 variants:
   - id: viewer-role

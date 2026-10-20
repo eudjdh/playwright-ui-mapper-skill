@@ -1,6 +1,6 @@
 {
   "name": "playwright-ui-mapper-skill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Agent skill for persistent UI maps and drift-aware Playwright test generation",
   "type": "module",
@@ -8,13 +8,24 @@
   "engines": {
     "node": ">=20"
   },
+  "bin": {
+    "ui-mapper": "scripts/cli.mjs"
+  },
   "scripts": {
+    "ui-mapper": "node scripts/cli.mjs",
     "test": "node --test tests/*.test.mjs",
-    "validate:examples": "node scripts/validate-assets.mjs --page-map examples/read-only-workspace/workspace.page.yaml --flow examples/read-only-workspace/login-workspace.flow.yaml --drift-report examples/read-only-workspace/workspace.drift-report.json"
+    "test:browser": "node --test tests/browser/*.test.mjs",
+    "generate:example": "node scripts/cli.mjs generate --root examples/read-only-workspace",
+    "check:example": "node scripts/cli.mjs generate --root examples/read-only-workspace --check",
+    "validate:examples": "node scripts/cli.mjs validate --page-map examples/read-only-workspace/e2e/page-maps/workspace.page.yaml --flow examples/read-only-workspace/e2e/flows/login-workspace.flow.yaml --drift-report examples/read-only-workspace/e2e/reports/workspace.drift-report.json"
   },
   "dependencies": {
     "ajv": "^8.17.1",
     "ajv-formats": "^3.0.1",
     "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "playwright": "^1.64.1"
   }
 }

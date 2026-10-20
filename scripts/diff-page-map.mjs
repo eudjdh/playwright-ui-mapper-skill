@@ -38,8 +38,7 @@ export function diffPageMaps(baseline, observed, flows = []) {
   const after = new Map(observed.elements.map((element) => [element.id, element]));
   const changes = [];
 
-  if (baseline.page.route !== observed.page.route ||
-      signatureShape(baseline.signature) !== signatureShape(observed.signature)) {
+  if (baseline.page.route !== observed.page.route || signatureBroken(baseline.signature, observed.signature)) {
     changes.push(change(
       "page-signature-changed",
       baseline.page.id,
@@ -159,9 +158,25 @@ function assertUniqueElements(map, label) {
   }
 }
 
-function signatureShape(signature) {
-  const landmarks = signature.landmarks.map(canonicalJson).sort();
-  return JSON.stringify({ title: signature.title ?? null, landmarks });
+function canonicalLocator(locator) {
+  return JSON.stringify({
+    strategy: locator.strategy,
+    role: locator.role ?? null,
+    name: locator.name ?? null,
+    value: locator.value ?? null,
+    exact: locator.exact !== false,
+  });
+}
+
+/**
+ * A page signature must still recognise the page. Extra landmarks are an
+ * additive observation, not an identity change: a newly mapped navigation
+ * region must not force a review on every reconcile run.
+ */
+function signatureBroken(baseline, observed) {
+  if (baseline.title && observed.title && baseline.title !== observed.title) return true;
+  const observedLandmarks = new Set(observed.landmarks.map(canonicalLocator));
+  return baseline.landmarks.some((landmark) => !observedLandmarks.has(canonicalLocator(landmark)));
 }
 
 function variantShape(variants = []) {
@@ -171,15 +186,6 @@ function variantShape(variants = []) {
     visibilityOverrides: [...variant.visibilityOverrides]
       .sort((left, right) => left.element.localeCompare(right.element)),
   })).sort((left, right) => left.id.localeCompare(right.id)));
-}
-
-function canonicalJson(value) {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) =>
-      `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
 }
 
 function requirementShape(element) {
@@ -259,9 +265,9 @@ function parseArgs(argv) {
   return out;
 }
 
-async function main() {
+export async function main(argv = process.argv.slice(2)) {
   try {
-    const args = parseArgs(process.argv.slice(2));
+    const args = parseArgs(argv);
     const [baseline, observed, ...flows] = await Promise.all([
       loadStructuredFile(args.baseline),
       loadStructuredFile(args.observed),

@@ -33,8 +33,13 @@
         "mode": { "enum": ["none", "manual-state", "form-env", "api-setup"] },
         "statePathEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "usernameEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
-        "passwordEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+        "passwordEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "login": { "$ref": "#/$defs/login" }
       }
+    },
+    "allow": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/allowRule" }
     },
     "preconditions": {
       "type": "array",
@@ -55,6 +60,22 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
     },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "allowRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "pattern", "reason"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "enum": ["console", "pageerror", "request"] },
+        "pattern": { "type": "string", "minLength": 3 },
+        "status": { "type": "integer", "minimum": 100, "maximum": 599 },
+        "reason": { "type": "string", "minLength": 8 }
+      }
+    },
     "assertion": {
       "type": "object",
       "additionalProperties": false,
@@ -68,6 +89,7 @@
             "text",
             "count",
             "attribute",
+            "focused",
             "no-console-errors",
             "no-page-errors",
             "no-failed-requests"
@@ -82,7 +104,51 @@
             { "type": "boolean" }
           ]
         },
-        "attribute": { "type": "string", "minLength": 1 }
+        "attribute": { "type": "string", "minLength": 1 },
+        "match": { "enum": ["exact", "contains", "regex"] }
+      }
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy"],
+      "properties": {
+        "strategy": {
+          "enum": ["role", "label", "testId", "placeholder", "text", "href"]
+        },
+        "role": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 },
+        "exact": { "type": "boolean", "default": true }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "strategy": { "const": "role" } } },
+          "then": {
+            "properties": { "role": true },
+            "required": ["role"]
+          },
+          "else": {
+            "properties": { "value": true },
+            "required": ["value"]
+          }
+        }
+      ]
+    },
+    "login": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["route", "username", "password", "submit", "success"],
+      "properties": {
+        "route": { "type": "string", "minLength": 1 },
+        "username": { "$ref": "#/$defs/locator" },
+        "password": { "$ref": "#/$defs/locator" },
+        "submit": { "$ref": "#/$defs/locator" },
+        "success": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/assertion" }
+        }
       }
     },
     "step": {
@@ -101,6 +167,7 @@
             "uncheck",
             "select",
             "press",
+            "hover",
             "observe"
           ]
         },
@@ -113,7 +180,8 @@
             { "type": "boolean" }
           ]
         },
-        "valueFromEnv": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "valueFromEnv": { "$ref": "#/$defs/envName" },
+        "soft": { "type": "boolean", "default": false },
         "expect": {
           "type": "array",
           "minItems": 1,

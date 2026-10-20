@@ -3,6 +3,19 @@
 Use the strongest Playwright interface available to the Agent. Tool names vary
 between hosts, so match capabilities rather than assuming one provider.
 
+## Preference Order
+
+1. **Vendored commands** (`ui-mapper observe`, `ui-mapper auth`, `ui-mapper run`)
+   when the skill is installed with its Node dependencies. These produce the
+   normalized shapes the rest of the pipeline expects.
+2. **Playwright MCP** for interactive exploration when the vendored commands are
+   unavailable.
+3. **playwright-cli** for a snapshot-driven, human-observable session.
+4. **A temporary native Playwright script** as a last resort.
+
+Whatever the adapter, exploration output is evidence, not executable test code.
+Translate final locators to `@playwright/test` APIs through the page map.
+
 ## Playwright MCP
 
 Typical capabilities include:
@@ -34,8 +47,14 @@ Use a named, isolated session and an ignored persistent profile. Prefer
 snapshot-driven actions. Save authentication state under an ignored `.auth/`
 directory. Re-read the current snapshot before resolving an element ref.
 
-CLI exploration output is evidence, not executable test code. Translate final
-locators to `@playwright/test` APIs.
+The vendored `observe` command does this automatically:
+
+- one named session per invocation (`--session`, default `ui-mapper-<pid>`);
+- a per-session profile under `e2e/evidence/profiles/<session>/`, so parallel
+  agents never fight over the Chrome user-data lock;
+- `locator.ariaSnapshot()` for role and accessible name, never ref IDs.
+
+CLI exploration output is evidence, not executable test code.
 
 ## Native Playwright
 

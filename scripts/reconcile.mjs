@@ -338,7 +338,7 @@ export async function reconcile({
     if (generation.errors.length) {
       throw new Error(`regeneration failed: ${generation.errors.join("; ")}`);
     }
-    const regenerated = generation.outputs.map((output) => relative(resolvedRoot, output.path));
+    const regenerated = generation.changed.map((path) => relative(resolvedRoot, path));
     regeneratedSoFar.push(...regenerated);
 
     const runResult = await run({ root: resolvedRoot, repeat: 3, headed });

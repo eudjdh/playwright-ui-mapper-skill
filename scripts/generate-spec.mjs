@@ -79,6 +79,7 @@ export async function generate({ root, check = false }) {
     }
   }
 
+  const changed = [];
   for (const output of outputs) {
     const current = await readIfExists(output.path);
     if (check) {
@@ -91,17 +92,28 @@ export async function generate({ root, check = false }) {
           detail: firstDifference(output.source, current),
         });
       }
-    } else {
-      await writeIfChanged(output.path, output.source);
+    } else if (await writeIfChanged(output.path, output.source)) {
+      changed.push(output.path);
     }
   }
 
+  let supportWritten = false;
   if (!check && missingSupport) {
     const support = await readFile(RUNTIME_TEMPLATE, "utf8");
-    await writeIfChanged(supportPath, support);
+    supportWritten = await writeIfChanged(supportPath, support);
   }
 
-  return { errors, stale, missingSupport, outputs, removed, supportPath, checked: check };
+  return {
+    errors,
+    stale,
+    missingSupport,
+    outputs,
+    changed,
+    removed,
+    supportWritten,
+    supportPath,
+    checked: check,
+  };
 }
 
 function firstDifference(expected, actual) {
@@ -156,13 +168,25 @@ export async function main(argv = process.argv.slice(2)) {
       else console.log(`Generated specs are up to date (${result.outputs.length} files).`);
       return;
     }
-    for (const output of result.outputs) {
-      console.log(`wrote ${relative(root, output.path)}`);
+    if (args.json) {
+      process.stdout.write(`${JSON.stringify({
+        ok: true,
+        changed: result.changed.map((path) => relative(root, path)),
+        removed: result.removed.map((path) => relative(root, path)),
+        support: result.supportWritten ? relative(root, result.supportPath) : null,
+      }, null, 2)}\n`);
+      return;
     }
-    for (const path of result.removed ?? []) {
+    for (const path of result.changed) {
+      console.log(`wrote ${relative(root, path)}`);
+    }
+    for (const path of result.removed) {
       console.log(`removed ${relative(root, path)}`);
     }
-    if (result.missingSupport) console.log(`wrote ${relative(root, result.supportPath)}`);
+    if (result.supportWritten) console.log(`wrote ${relative(root, result.supportPath)}`);
+    if (!result.changed.length && !result.removed.length) {
+      console.log(`Generated specs are already up to date (${result.outputs.length} files).`);
+    }
   } catch (error) {
     console.error(`ERROR ${error.message}`);
     process.exitCode = 1;

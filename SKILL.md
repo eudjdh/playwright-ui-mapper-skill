@@ -50,6 +50,10 @@ which defaults to the current directory.
 Required environment: `BASE_URL` for browser commands, plus the credential
 variables named by each flow's `authentication` block.
 
+Browser commands reuse the **target project's** Playwright installation. The
+skill itself only depends on `ajv` and `yaml`; install `@playwright/test` and a
+browser in the target project before running `observe`, `auth`, or `run`.
+
 Target layout (defaults, overridable in `e2e/ui-mapper.json`):
 
 ```text

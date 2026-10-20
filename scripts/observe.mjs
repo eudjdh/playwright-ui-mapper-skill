@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { stringify as stringifyYaml } from "yaml";
 
 import { matchElements, normalizeObserved } from "./lib/match.mjs";
+import { loadPlaywright } from "./lib/playwright.mjs";
 import {
   absolutePaths,
   loadAssetSet,
@@ -242,7 +243,7 @@ export async function observe({
   await mkdir(profileDir, { recursive: true });
   await mkdir(join(paths.pageMapDir), { recursive: true });
 
-  const { chromium } = await import("playwright");
+  const { chromium } = await loadPlaywright(resolvedRoot);
   const context = await chromium.launchPersistentContext(profileDir, {
     headless: !headed,
     ...(resolvedState ? { storageState: resolvedState } : {}),

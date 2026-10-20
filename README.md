@@ -80,15 +80,17 @@ reconcile  observe → 匹配 → diff → 仅应用安全变更 → 重生成 �
 
 安装或更新后需要重启 Agent 客户端，使配置期加载的 Skill 生效。
 
-浏览器命令需要 `playwright` 与 `@playwright/test`：
+浏览器命令（`observe` / `auth` / `run`）**复用目标项目的 Playwright**，Skill 自身
+不依赖 `playwright` 包，因此不会把 Playwright 内置的 `playwright-cli` 等技能带进
+`~/.config/opencode/skills`。目标项目需要：
 
 ```bash
-npm install
+npm install -D @playwright/test
 npx playwright install chromium
 ```
 
-目标项目也需要安装 `@playwright/test`。`run` 会优先使用目标项目的本地 Playwright，
-找不到时回退到 `npx playwright`。
+Skill 仓库里的 `playwright` / `@playwright/test` 只用于它自己的集成测试，安装 Skill
+时可以 `npm ci --omit=dev` 跳过。
 
 ## 目标项目结构
 

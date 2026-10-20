@@ -3,6 +3,7 @@ import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { loadPlaywright } from "./lib/playwright.mjs";
 import {
   absolutePaths,
   loadAssetSet,
@@ -85,7 +86,7 @@ export async function checkState({ root, flow, authDir, headed = false, timeout 
 
   const meta = await readMeta(authDir);
   const entry = meta[flow?.id ?? "state"];
-  const { chromium } = await import("playwright");
+  const { chromium } = await loadPlaywright(root);
   const browser = await chromium.launch({ headless: !headed });
   try {
     const context = await browser.newContext({ storageState: statePath });
@@ -169,7 +170,7 @@ async function loginWithForm({ root, flow, authDir, headed, timeout }) {
   const map = assetSet.maps.find((candidate) => candidate.map.page.id === flow.pages[0])?.map;
   if (!map) throw new Error(`flow '${flow.id}' has no page map for '${flow.pages[0]}'`);
 
-  const { chromium } = await import("playwright");
+  const { chromium } = await loadPlaywright(root);
   const browser = await chromium.launch({ headless: !headed });
   try {
     const context = await browser.newContext();
@@ -200,7 +201,7 @@ async function loginManual({ root, flow, authDir, headed, timeout, logs }) {
   const pageId = flow?.pages?.[0];
   const map = assetSet.maps.find((candidate) => candidate.map.page.id === pageId)?.map;
   if (!map) throw new Error(`flow '${flow?.id}' has no page map for '${pageId}'`);
-  const { chromium } = await import("playwright");
+  const { chromium } = await loadPlaywright(root);
   const browser = await chromium.launch({ headless: false });
   try {
     const context = await browser.newContext();

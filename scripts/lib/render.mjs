@@ -6,7 +6,9 @@
 
 import { createHash } from "node:crypto";
 
-export const GENERATOR_VERSION = "0.2.0";
+import { createElementIndex } from "./inherit.mjs";
+
+export const GENERATOR_VERSION = "0.3.0";
 
 const RUNTIME_IMPORT = "../support/ui-mapper-runtime";
 
@@ -87,6 +89,34 @@ function expectCall(soft) {
   return soft ? "expect.soft" : "expect";
 }
 
+function screenshotName(assertion) {
+  const name = String(assertion.name);
+  return name.endsWith(".png") ? name : `${name}.png`;
+}
+
+function screenshotOptions(assertion) {
+  const options = [];
+  if (assertion.maxDiffPixelRatio !== undefined) {
+    options.push(`maxDiffPixelRatio: ${assertion.maxDiffPixelRatio}`);
+  }
+  if (assertion.maxDiffPixels !== undefined) {
+    options.push(`maxDiffPixels: ${assertion.maxDiffPixels}`);
+  }
+  if (assertion.fullPage !== undefined) {
+    options.push(`fullPage: ${Boolean(assertion.fullPage)}`);
+  }
+  return options.length ? `, { ${options.join(", ")} }` : "";
+}
+
+function a11yOptions(assertion) {
+  const options = [];
+  if (assertion.impact !== undefined) options.push(`impact: ${literal(assertion.impact)}`);
+  if (assertion.ignore?.length) {
+    options.push(`ignore: [${assertion.ignore.map((rule) => literal(rule)).join(", ")}]`);
+  }
+  return options.length ? `, { ${options.join(", ")} }` : "";
+}
+
 export function renderAssertion(assertion, context, options = {}) {
   const assertFn = expectCall(Boolean(options.soft));
   const locator = assertion.target
@@ -111,6 +141,14 @@ export function renderAssertion(assertion, context, options = {}) {
       return `await ${assertFn}(${locator}).toHaveCount(${assertion.value});`;
     case "attribute":
       return `await ${assertFn}(${locator}).toHaveAttribute(${literal(assertion.attribute)}, ${renderAttributeMatcher(assertion)});`;
+    case "screenshot": {
+      const subject = locator ?? "page";
+      return `await ${assertFn}(${subject}).toHaveScreenshot(${literal(screenshotName(assertion))}${screenshotOptions(assertion)});`;
+    }
+    case "a11y":
+      return `await scanA11y(page${a11yOptions(assertion)});`;
+    case "performance":
+      return `await expectNavigationTiming(page, ${literal(assertion.metric)}, ${Number(assertion.max)});`;
     case "no-console-errors":
       return `diagnostics.assertClean("console");`;
     case "no-page-errors":
@@ -138,6 +176,15 @@ export function renderAction(step, context) {
       return `await page.goto(${literal(step.route)});`;
     case "observe":
       return null;
+    case "raw": {
+      if (!step.code) throw new Error(`raw step '${step.id}' is missing code`);
+      const lines = String(step.code)
+        .split("\n")
+        .map((line) => line.replace(/\s+$/, ""))
+        .filter((line) => line.length > 0);
+      if (!lines.length) throw new Error(`raw step '${step.id}' has empty code`);
+      return lines;
+    }
     case "press": {
       const value = stepValue(step);
       if (!step.target) return `await page.keyboard.press(${value});`;
@@ -183,41 +230,128 @@ export function allowLiterals(flow) {
 }
 
 export function renderSpec({ flow, maps, generatorVersion = GENERATOR_VERSION }) {
-  const context = createContext({ flow, maps });
-  const uses = { diagnostics: false, requiredEnv: flow.authentication.mode === "manual-state" };
-  const body = [];
-  for (const step of flow.steps) body.push(...renderStep(step, context, uses), "");
-  const cleanup = (flow.cleanup ?? []).map((step) => renderStep(step, context, uses, "cleanup"));
-  const allow = allowLiterals(flow);
+  const cases = expandFlowCases(flow);
+  const uses = {
+    diagnostics: false,
+    requiredEnv: flow.authentication.mode === "manual-state",
+    a11y: false,
+    performance: false,
+  };
+  const rendered = [];
+  for (const entry of cases) {
+    const context = createContext({ flow: entry.flow, maps });
+    const body = [];
+    for (const step of entry.flow.steps) body.push(...renderStep(step, context, uses), "");
+    const cleanup = (entry.flow.cleanup ?? []).map((step) => renderStep(step, context, uses, "cleanup"));
+    rendered.push({ entry, body, cleanup });
+  }
 
+  const allow = allowLiterals(flow);
   const runtimeImports = ["expect", "test"];
   if (uses.requiredEnv) runtimeImports.push("requiredEnv");
+  if (uses.a11y) runtimeImports.push("scanA11y");
+  if (uses.performance) runtimeImports.push("expectNavigationTiming");
+
   const head = [
     ...generatedHeader({ flow, maps, generatorVersion }),
     `import { ${runtimeImports.join(", ")} } from ${literal(RUNTIME_IMPORT)};`,
     "",
     renderUse(flow, allow),
     "",
-    `test(${literal(flow.title)}, async ({ page${uses.diagnostics ? ", diagnostics" : ""} }) => {`,
-    "",
   ];
 
+  const blocks = [];
+  for (const item of rendered) {
+    if (blocks.length) blocks.push("");
+    blocks.push(...renderTestBlock(item, uses));
+  }
+
+  return `${[...head, ...blocks].join("\n")}\n`;
+}
+
+function renderTestBlock({ entry, body, cleanup }, uses) {
+  const lines = [
+    `test(${literal(entry.title)}, async ({ page${uses.diagnostics ? ", diagnostics" : ""} }) => {`,
+    "",
+  ];
   const inner = [];
   const hasCleanup = cleanup.some((lines) => lines.length);
   if (hasCleanup) {
     inner.push("  try {");
     inner.push(...body.map((line) => (line ? `    ${line}` : "")));
     inner.push("  } finally {");
-    for (const lines of cleanup) {
-      inner.push(...lines.map((line) => (line ? `    ${line}` : "")));
+    for (const cleanupLines of cleanup) {
+      inner.push(...cleanupLines.map((line) => (line ? `    ${line}` : "")));
     }
     inner.push("  }");
   } else {
     inner.push(...body.map((line) => (line ? `  ${line}` : "")));
   }
   while (inner.length && inner[inner.length - 1] === "") inner.pop();
+  lines.push(...inner, "});");
+  return lines;
+}
 
-  return `${[...head, ...inner, "});"].join("\n")}\n`;
+const TEMPLATE_TOKEN = /\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
+const EXACT_TOKEN = /^\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$/;
+
+/**
+ * Expand a flow into one case per matrix row. Flows without a matrix return a
+ * single case whose flow is the original object, so rendering stays identical.
+ */
+export function expandFlowCases(flow) {
+  const rows = Array.isArray(flow.matrix) ? flow.matrix : [];
+  if (!rows.length) return [{ title: flow.title, params: null, flow }];
+  return rows.map((row, index) => {
+    const expanded = substituteFlow(flow, row);
+    const suffix = `${index + 1}/${rows.length}: ${describeParams(row)}`;
+    return { title: `${expanded.title} [${suffix}]`, params: row, flow: expanded };
+  });
+}
+
+function describeParams(row) {
+  return Object.keys(row)
+    .sort()
+    .map((key) => `${key}=${String(row[key])}`)
+    .join(", ");
+}
+
+function substituteFlow(flow, params) {
+  const clone = structuredClone(flow);
+  clone.title = substituteValue(flow.title, params);
+  if (flow.description !== undefined) clone.description = substituteValue(flow.description, params);
+  clone.steps = flow.steps.map((step) => substituteStep(step, params));
+  if (flow.cleanup) clone.cleanup = flow.cleanup.map((step) => substituteStep(step, params));
+  return clone;
+}
+
+function substituteStep(step, params) {
+  const clone = structuredClone(step);
+  if (clone.value !== undefined) clone.value = substituteValue(clone.value, params);
+  if (clone.route !== undefined) clone.route = substituteValue(clone.route, params);
+  if (clone.code !== undefined) clone.code = substituteValue(clone.code, params);
+  clone.expect = step.expect.map((assertion) => {
+    const next = structuredClone(assertion);
+    if (next.value !== undefined) next.value = substituteValue(next.value, params);
+    if (next.name !== undefined) next.name = substituteValue(next.name, params);
+    if (next.type === "count" && typeof next.value !== "number") {
+      throw new Error(
+        `Step '${step.id}' count assertion did not resolve to a number after matrix expansion ` +
+          `(got ${JSON.stringify(next.value)})`,
+      );
+    }
+    return next;
+  });
+  return clone;
+}
+
+function substituteValue(value, params) {
+  if (typeof value !== "string") return value;
+  const exact = EXACT_TOKEN.exec(value.trim());
+  if (exact && Object.hasOwn(params, exact[1])) return params[exact[1]];
+  return value.replace(TEMPLATE_TOKEN, (match, key) =>
+    Object.hasOwn(params, key) ? String(params[key]) : match,
+  );
 }
 
 function renderUse(flow, allow) {
@@ -240,13 +374,16 @@ export function renderStep(step, context, uses, phase = "step") {
   const lines = [];
   if (phase === "cleanup") lines.push(`// cleanup: ${step.id}`);
   const action = renderAction(step, context);
+  const actionLines = action == null ? [] : Array.isArray(action) ? action : [action];
   const assertions = step.expect.map((assertion) => {
     if (assertion.type.startsWith("no-")) uses.diagnostics = true;
+    if (assertion.type === "a11y") uses.a11y = true;
+    if (assertion.type === "performance") uses.performance = true;
     return renderAssertion(assertion, context, { soft: step.soft, stepPage: step.page });
   });
-  if (action?.includes("requiredEnv(")) uses.requiredEnv = true;
+  if (actionLines.some((line) => line.includes("requiredEnv("))) uses.requiredEnv = true;
   lines.push(`await test.step(${literal(stepTitle(step, context))}, async () => {`);
-  if (action) lines.push(`  ${action}`);
+  for (const line of actionLines) lines.push(`  ${line}`);
   for (const line of assertions) lines.push(`  ${line}`);
   lines.push("});");
   return lines;
@@ -278,27 +415,19 @@ export function renderAuthSetup({ flow, maps, generatorVersion = GENERATOR_VERSI
 }
 
 function createContext({ flow, maps }) {
-  const mapById = new Map(maps.map((map) => [map.page.id, map]));
+  const index = createElementIndex(maps);
   return {
     flow,
     locator(pageId, elementId) {
-      return renderLocator(findElement(mapById, pageId, elementId).locator);
+      return renderLocator(index.element(pageId, elementId).locator);
     },
     intent(pageId, elementId) {
-      return findElement(mapById, pageId, elementId).intent;
+      return index.element(pageId, elementId).intent;
     },
     actions(pageId, elementId) {
-      return findElement(mapById, pageId, elementId).actions;
+      return index.element(pageId, elementId).actions;
     },
   };
-}
-
-function findElement(mapById, pageId, elementId) {
-  const map = mapById.get(pageId);
-  if (!map) throw new Error(`Flow references page '${pageId}' which has no page map`);
-  const element = map.elements.find((candidate) => candidate.id === elementId);
-  if (!element) throw new Error(`Page map '${pageId}' has no element '${elementId}'`);
-  return element;
 }
 
 function generatedHeader({ flow, maps, generatorVersion, suffix = "spec" }) {
@@ -311,12 +440,16 @@ function generatedHeader({ flow, maps, generatorVersion, suffix = "spec" }) {
     })
     .join(", ");
   const digest = shortHash(canonical({ generatorVersion, flow, pageIds }));
-  return [
+  const lines = [
     `// @generated by playwright-ui-mapper v${generatorVersion} (${suffix}) — do not edit.`,
     `// flow: ${flow.id}@${digest}`,
     `// page-maps: ${mapDigests}`,
-    "// Regenerate with: ui-mapper generate. Verify with: ui-mapper generate --check.",
   ];
+  if (flow.covers?.length) lines.push(`// covers: ${flow.covers.join(", ")}`);
+  if (flow.tags?.length) lines.push(`// tags: ${flow.tags.join(", ")}`);
+  if (flow.matrix?.length) lines.push(`// matrix: ${flow.matrix.length} case(s)`);
+  lines.push("// Regenerate with: ui-mapper generate. Verify with: ui-mapper generate --check.");
+  return lines;
 }
 
 function literal(value) {

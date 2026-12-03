@@ -86,7 +86,7 @@ function maybeAutoAccept(change, { confidenceByElement, flows }) {
   };
 }
 
-function buildReports({ pages, alignmentByPage, diffByPage, baselineByPage, flows }) {
+export function buildReports({ pages, alignmentByPage, diffByPage, baselineByPage, flows }) {
   return pages.map((pageId) => {
     const diff = diffByPage.get(pageId);
     const alignment = alignmentByPage.get(pageId);
@@ -98,6 +98,15 @@ function buildReports({ pages, alignmentByPage, diffByPage, baselineByPage, flow
           elementId: entry.elementId,
           impact: "review-required",
           reason: `observed '${entry.observedId}' matched '${entry.elementId}' at confidence ${entry.confidence}`,
+          candidates: [{
+            elementId: entry.elementId,
+            observedId: entry.observedId,
+            confidence: entry.confidence,
+            evidence: entry.evidence ?? null,
+          }],
+          suggestion:
+            `Confirm that observed '${entry.observedId}' is the same element as '${entry.elementId}' ` +
+            `(confidence ${entry.confidence}). If it is, the locator can follow the new name.`,
           before: baselineByPage.get(pageId).elements.find((element) => element.id === entry.elementId) ?? null,
           after: null,
         })),
@@ -109,6 +118,11 @@ function buildReports({ pages, alignmentByPage, diffByPage, baselineByPage, flow
           impact: "review-required",
           reason: `observed '${entry.observedId}' did not match uniquely: ` +
             entry.candidates.map((candidate) => `${candidate.elementId}@${candidate.confidence}`).join(", "),
+          candidates: entry.candidates,
+          suggestion:
+            `No unique owner for observed '${entry.observedId}'. ` +
+            `Candidates: ${entry.candidates.map((candidate) => `${candidate.elementId}@${candidate.confidence}`).join(", ")}. ` +
+            "Pick one by renaming the element in the page map, or re-observe the page.",
           before: null,
           after: null,
         })),

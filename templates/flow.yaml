@@ -2,6 +2,10 @@ schemaVersion: 1
 id: login-workspace
 title: Reuse authentication and open the workspace
 description: Verify that an authenticated user can reach the workspace shell.
+# Optional, documented in README "断言与步骤参考":
+#   covers: [TC-XXX-001]        # claim human test-case ids
+#   tags: [smoke]               # free-form labels, echoed in the generated header
+#   matrix: [{ name: a }]       # one generated test() per row, {{name}} substituted
 safety: read-only
 pages:
   - workspace

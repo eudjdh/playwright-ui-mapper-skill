@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 
+import { gitChangedFiles, selectAffected } from "./affected.mjs";
 import { escapeRegex } from "./lib/render.mjs";
 import {
   absolutePaths,
@@ -15,6 +16,9 @@ import {
 } from "./lib/project.mjs";
 
 const STEP_MARKER = /^\[([a-z0-9-]+)\/([a-z0-9-]+)\]/;
+const TRACE_MODES = new Set(["on", "off", "retain-on-failure", "on-first-retry"]);
+/** Failures must leave a trace even when the project config only keeps first-retry traces. */
+export const DEFAULT_TRACE = "retain-on-failure";
 
 export function parseArgs(argv) {
   const out = {
@@ -30,6 +34,11 @@ export function parseArgs(argv) {
     if (name === "--root") out.root = next();
     else if (name === "--repeat") out.repeat = Number(next());
     else if (name === "--grep") out.grep = next();
+    else if (name === "--flows") out.flows = next();
+    else if (name === "--affected") out.affected = true;
+    else if (name === "--trace") out.trace = next();
+    else if (name === "--workers") out.workers = Number(next());
+    else if (name === "--shard") out.shard = next();
     else if (name === "--project") out.project = next();
     else if (name === "--playwright-bin") out.playwrightBin = next();
     else if (name === "--headed") out.headed = true;
@@ -38,6 +47,12 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown argument '${name}'`);
   }
   if (!Number.isInteger(out.repeat) || out.repeat < 1) throw new Error("--repeat must be a positive integer");
+  if (out.workers !== undefined && (!Number.isInteger(out.workers) || out.workers < 1)) {
+    throw new Error("--workers must be a positive integer");
+  }
+  if (out.trace !== undefined && !TRACE_MODES.has(out.trace)) {
+    throw new Error(`--trace must be one of ${[...TRACE_MODES].join(", ")}`);
+  }
   return out;
 }
 
@@ -139,6 +154,78 @@ export function verdictFor(tests) {
   return "pass";
 }
 
+/**
+ * Group repeated runs of the same title. A title that both passes and fails is
+ * flaky, not a clean regression — reporting the two as one hides real signal.
+ */
+export function detectFlaky(tests) {
+  const groups = new Map();
+  for (const test of tests) {
+    const bucket = groups.get(test.title) ?? [];
+    bucket.push(test);
+    groups.set(test.title, bucket);
+  }
+  const flaky = [];
+  for (const [title, bucket] of groups) {
+    if (bucket.length < 2) continue;
+    const failed = bucket.filter((test) => !test.ok);
+    if (!failed.length || failed.length === bucket.length) continue;
+    flaky.push({
+      title,
+      runs: bucket.length,
+      passed: bucket.length - failed.length,
+      failed: failed.length,
+    });
+  }
+  return flaky;
+}
+
+const SELECTOR_HINTS = [
+  /strict mode violation/i,
+  /resolved to \d+ elements/i,
+  /element\(s\) not found/i,
+  /element is not attached/i,
+  /waiting for locator/i,
+  /locator resolved to hidden/i,
+  /no element/i,
+];
+const ENVIRONMENT_HINTS = [
+  /net::ERR/i,
+  /ECONNREFUSED/i,
+  /ECONNRESET/i,
+  /socket hang up/i,
+  /Navigation failed/i,
+  /has been closed/i,
+];
+const ASSERTION_HINTS = [
+  /expect\(/i,
+  /toHaveText/i,
+  /toHaveCount/i,
+  /toHaveURL/i,
+  /toHaveAttribute/i,
+  /toHaveScreenshot/i,
+  /Accessibility violations/i,
+  /Performance metric/i,
+];
+
+/**
+ * Attribute a failure to the likeliest owner. Attribution is advisory: it
+ * points a human at the right investigation, it never suppresses a failure.
+ */
+export function classifyFailure(message) {
+  const text = String(message ?? "");
+  if (!text) return "unknown";
+  if (SELECTOR_HINTS.some((pattern) => pattern.test(text))) return "selector-drift";
+  if (ENVIRONMENT_HINTS.some((pattern) => pattern.test(text))) return "environment";
+  if (ASSERTION_HINTS.some((pattern) => pattern.test(text))) return "product-regression";
+  if (/Timeout \d+ms exceeded/i.test(text)) return "environment";
+  return "unknown";
+}
+
+const STALE_AUTH_HINT =
+  "An expired storage state looks exactly like selector-drift. Refresh e2e/.auth " +
+  "(ui-mapper auth check) before treating this as a page change.";
+
 export function enrichFailures(failures, assetSet) {
   const stepsById = new Map();
   for (const { flow } of assetSet.flows) {
@@ -149,6 +236,7 @@ export function enrichFailures(failures, assetSet) {
   return failures.map((failure) => {
     const found = stepsById.get(`${failure.flowId}/${failure.stepId}`);
     if (!found) return { ...failure, resolved: false };
+    const authenticated = ["manual-state", "form-env"].includes(found.flow.authentication?.mode);
     return {
       ...failure,
       resolved: true,
@@ -156,6 +244,7 @@ export function enrichFailures(failures, assetSet) {
       elementId: found.step.target ?? null,
       action: found.step.action,
       route: found.step.route ?? null,
+      hint: authenticated ? STALE_AUTH_HINT : null,
     };
   });
 }
@@ -201,6 +290,28 @@ function dedupe(rules) {
   });
 }
 
+/**
+ * Turn a comma-separated flow id list into a Playwright `--grep` pattern.
+ * Titles may carry a matrix suffix, so the match stays unanchored.
+ */
+export function grepPatternForFlows(assetSet, flowIds) {
+  const wanted = new Set(
+    String(flowIds ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
+  const titles = [];
+  for (const { flow } of assetSet.flows) {
+    if (!wanted.has(flow.id)) continue;
+    titles.push(escapeRegex(flow.title));
+    wanted.delete(flow.id);
+  }
+  if (wanted.size) throw new Error(`Unknown flow id(s): ${[...wanted].join(", ")}`);
+  if (!titles.length) throw new Error("--flows matched no flow");
+  return titles.join("|");
+}
+
 export function resolveRunner(root, playwrightBin) {
   if (playwrightBin) {
     const isNpx = /npx(\.cmd)?$/.test(playwrightBin);
@@ -213,7 +324,20 @@ export function resolveRunner(root, playwrightBin) {
   return { bin: "npx", prefix: ["playwright"] };
 }
 
-export async function run({ root, repeat = 3, headed = false, grep, project, playwrightBin, updateBaseline = false }) {
+export async function run({
+  root,
+  repeat = 3,
+  headed = false,
+  grep,
+  flows,
+  affected = false,
+  shard,
+  trace = DEFAULT_TRACE,
+  workers,
+  project,
+  playwrightBin,
+  updateBaseline = false,
+}) {
   const resolvedRoot = projectRoot(root);
   const layout = await loadLayout(resolvedRoot);
   const paths = absolutePaths(resolvedRoot, layout);
@@ -222,7 +346,31 @@ export async function run({ root, repeat = 3, headed = false, grep, project, pla
   const runner = resolveRunner(resolvedRoot, playwrightBin);
   const args = [...runner.prefix, "test", `--repeat-each=${repeat}`, "--reporter=json"];
   if (headed) args.push("--headed");
-  if (grep) args.push("--grep", grep);
+  if (shard) args.push("--shard", shard);
+  if (workers) args.push("--workers", String(workers));
+  args.push("--trace", trace);
+
+  let flowSelection = flows;
+  if (affected) {
+    const changed = gitChangedFiles(resolvedRoot);
+    const selection = selectAffected(assetSet, changed);
+    if (selection.global) {
+      console.error(`WARN ${selection.globalReason}; running every flow`);
+      flowSelection = flows;
+    } else {
+    const merged = [
+      ...String(flows ?? "").split(",").map((id) => id.trim()).filter(Boolean),
+      ...selection.affectedFlows,
+    ];
+    flowSelection = [...new Set(merged)].join(",");
+    if (!flowSelection) throw new Error("--affected matched no flow; nothing to run");
+    }
+  }
+
+  const patterns = [];
+  if (flowSelection) patterns.push(grepPatternForFlows(assetSet, flowSelection));
+  if (grep) patterns.push(grep);
+  if (patterns.length) args.push("--grep", patterns.join("|"));
   if (project) args.push("--project", project);
 
   const command = `${runner.bin} ${args.join(" ")}`;
@@ -248,7 +396,12 @@ export async function run({ root, repeat = 3, headed = false, grep, project, pla
   }
 
   const tests = collectTests(report);
-  const failures = enrichFailures(failedStepMarkers(tests), assetSet);
+  const failures = enrichFailures(failedStepMarkers(tests), assetSet).map((failure) => ({
+    ...failure,
+    category: failure.resolved === false ? "asset" : classifyFailure(failure.error),
+  }));
+  const flaky = detectFlaky(tests);
+  const flakyTitles = new Set(flaky.map((entry) => entry.title));
   const warnings = warningAnnotations(tests);
   const verdict = verdictFor(tests);
   const runId = `${stamp()}-${gitSha(resolvedRoot) ?? "nogit"}`;
@@ -277,8 +430,10 @@ export async function run({ root, repeat = 3, headed = false, grep, project, pla
       status: test.status,
       retries: test.retries,
       durationMs: test.durationMs,
+      flaky: flakyTitles.has(test.title),
     })),
     failures,
+    flaky,
     warnings,
   };
   await writeIfChanged(join(evidenceDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);

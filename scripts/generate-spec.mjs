@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, rm } from "node:fs/promises";
+import { copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -30,12 +30,49 @@ export function parseArgs(argv) {
     if (name === "--root") out.root = argv[++index];
     else if (name === "--check") out.check = true;
     else if (name === "--json") out.json = true;
+    else if (name === "--update-runtime") out.updateRuntime = true;
     else throw new Error(`Unknown argument '${name}'`);
   }
   return out;
 }
 
-export async function generate({ root, check = false }) {
+const EXPORT_PATTERN = /export\s+(?:async\s+)?(?:function|const|let|var|class|interface|type)\s+([A-Za-z_$][\w$]*)/g;
+const REEXPORT_PATTERN = /export\s*\{([^}]*)\}/g;
+const RUNTIME_IMPORT_PATTERN = /import\s*\{([^}]+)\}\s*from\s*"\.\.\/support\/ui-mapper-runtime"/g;
+
+/** Names re-exported by a runtime support file. */
+export function runtimeExports(source) {
+  const names = new Set();
+  for (const match of source.matchAll(EXPORT_PATTERN)) names.add(match[1]);
+  for (const match of source.matchAll(REEXPORT_PATTERN)) {
+    for (const part of match[1].split(",")) {
+      const name = part.trim().split(/\s+as\s+/).pop();
+      if (name) names.add(name.trim());
+    }
+  }
+  return names;
+}
+
+/** Names the generated specs import from the runtime support file. */
+export function requiredRuntimeExports(outputs) {
+  const names = new Set();
+  for (const output of outputs) {
+    for (const match of String(output.source).matchAll(RUNTIME_IMPORT_PATTERN)) {
+      for (const part of match[1].split(",")) {
+        const name = part.trim().split(/\s+as\s+/)[0];
+        if (name) names.add(name.trim());
+      }
+    }
+  }
+  return names;
+}
+
+export function missingRuntimeExports(source, required) {
+  const available = runtimeExports(source);
+  return [...required].filter((name) => !available.has(name)).sort();
+}
+
+export async function generate({ root, check = false, updateRuntime = false }) {
   const layout = await loadLayout(root);
   const assetSet = await loadAssetSet(root, layout);
   const paths = absolutePaths(root, layout);
@@ -65,7 +102,32 @@ export async function generate({ root, check = false }) {
   }
 
   const supportPath = join(paths.supportDir, "ui-mapper-runtime.ts");
-  const missingSupport = (await readIfExists(supportPath)) === null;
+  const templateSource = await readFile(RUNTIME_TEMPLATE, "utf8");
+  let supportSource = await readIfExists(supportPath);
+  const missingSupport = supportSource === null;
+  let supportWritten = false;
+
+  if (!check && missingSupport) {
+    supportWritten = await writeIfChanged(supportPath, templateSource);
+    supportSource = templateSource;
+  } else if (!check && updateRuntime && supportSource !== templateSource) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    await copyFile(supportPath, `${supportPath}.bak-${stamp}`).catch(() => {});
+    supportWritten = await writeIfChanged(supportPath, templateSource);
+    supportSource = templateSource;
+  }
+
+  const runtimeOutdated = supportSource !== null && supportSource !== templateSource;
+  const requiredExports = requiredRuntimeExports(outputs);
+  const missingExports = supportSource === null
+    ? []
+    : missingRuntimeExports(supportSource, requiredExports);
+  if (missingExports.length) {
+    errors.push(
+      `${relative(root, supportPath)} is missing export(s) ${missingExports.join(", ")} ` +
+        "required by the generated specs; run `ui-mapper generate --update-runtime`",
+    );
+  }
 
   const expectedSpecs = new Set(outputs.map((output) => output.path));
   const generatedSpecs = await listGeneratedSpecs(paths.testDir);
@@ -97,16 +159,13 @@ export async function generate({ root, check = false }) {
     }
   }
 
-  let supportWritten = false;
-  if (!check && missingSupport) {
-    const support = await readFile(RUNTIME_TEMPLATE, "utf8");
-    supportWritten = await writeIfChanged(supportPath, support);
-  }
 
   return {
     errors,
     stale,
     missingSupport,
+    runtimeOutdated,
+    missingExports,
     outputs,
     changed,
     removed,
@@ -132,7 +191,7 @@ export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
   const root = projectRoot(args.root);
   try {
-    const result = await generate({ root, check: args.check });
+    const result = await generate({ root, check: args.check, updateRuntime: args.updateRuntime });
     if (result.errors.length) {
       if (args.json) {
         process.stdout.write(`${JSON.stringify({ ok: false, errors: result.errors }, null, 2)}\n`);
@@ -164,8 +223,21 @@ export async function main(argv = process.argv.slice(2)) {
         process.exitCode = 1;
         return;
       }
-      if (args.json) process.stdout.write(`${JSON.stringify({ ok: true, files: result.outputs.length }, null, 2)}\n`);
-      else console.log(`Generated specs are up to date (${result.outputs.length} files).`);
+      if (result.runtimeOutdated) {
+        console.error(
+          `WARN ${relative(root, result.supportPath)} differs from the bundled runtime; ` +
+            "run `ui-mapper generate --update-runtime` to refresh it",
+        );
+      }
+      if (args.json) {
+        process.stdout.write(`${JSON.stringify({
+          ok: true,
+          files: result.outputs.length,
+          runtimeOutdated: result.runtimeOutdated,
+        }, null, 2)}\n`);
+      } else {
+        console.log(`Generated specs are up to date (${result.outputs.length} files).`);
+      }
       return;
     }
     if (args.json) {
@@ -184,6 +256,9 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(`removed ${relative(root, path)}`);
     }
     if (result.supportWritten) console.log(`wrote ${relative(root, result.supportPath)}`);
+    if (args.updateRuntime && result.runtimeOutdated && !result.supportWritten) {
+      console.log("runtime support file already matches the bundled template");
+    }
     if (!result.changed.length && !result.removed.length) {
       console.log(`Generated specs are already up to date (${result.outputs.length} files).`);
     }

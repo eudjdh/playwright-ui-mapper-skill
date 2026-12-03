@@ -7,6 +7,7 @@ import {
   uniqueById,
   validators,
 } from "./assets.mjs";
+import { createElementIndex, inheritCycle } from "./lib/inherit.mjs";
 
 const UNSAFE_IN_READ_ONLY = new Set(["write", "destructive", "resource-intensive"]);
 
@@ -42,6 +43,7 @@ export async function validateAssetPaths(paths) {
 
   for (const [path, map] of pageMaps) validatePageMap(path, map, errors);
   for (const [path, flow] of flows) validateFlow(path, flow, errors);
+  validateInheritance(pageMaps, errors);
   validateReferences(pageMaps, flows, errors);
   return errors;
 }
@@ -103,7 +105,7 @@ function validateFlow(path, flow, errors) {
     if (step.action === "goto" && !step.route) {
       errors.push(`${path}: goto step '${step.id}' requires route`);
     }
-    if (!["goto", "observe", "press"].includes(step.action) && !step.target) {
+    if (!["goto", "observe", "press", "raw"].includes(step.action) && !step.target) {
       errors.push(`${path}: ${step.action} step '${step.id}' requires target`);
     }
     validateStepShape(path, step, errors);
@@ -114,6 +116,8 @@ function validateFlow(path, flow, errors) {
       }
     }
   }
+  validateCovers(path, flow, errors);
+  validateMatrix(path, flow, errors);
   validateAuthentication(path, flow.authentication, errors);
 }
 
@@ -161,6 +165,15 @@ function validateStepShape(path, step, errors) {
   if (step.soft && step.expect.some((assertion) => assertion.type.startsWith("no-"))) {
     errors.push(`${path}: step '${step.id}' cannot soften diagnostic assertions`);
   }
+  if (step.action === "raw" && !step.code) {
+    errors.push(`${path}: raw step '${step.id}' requires code`);
+  }
+  if (step.action === "raw" && (step.target || step.route || hasValue || hasEnv)) {
+    errors.push(`${path}: raw step '${step.id}' accepts only code`);
+  }
+  if (step.action !== "raw" && step.code !== undefined) {
+    errors.push(`${path}: code is only valid on a raw step ('${step.id}')`);
+  }
 }
 
 function validateAssertion(path, stepId, assertion, errors) {
@@ -183,15 +196,17 @@ function validateAssertion(path, stepId, assertion, errors) {
       errors.push(`${path}: regex assertion in '${stepId}' is invalid: ${error.message}`);
     }
   }
-  if (assertion.type === "count" && typeof assertion.value !== "number") {
+  const templated = typeof assertion.value === "string" &&
+    /^\{\{\s*[A-Za-z_][A-Za-z0-9_-]*\s*\}\}$/.test(assertion.value.trim());
+  if (assertion.type === "count" && !templated && typeof assertion.value !== "number") {
     errors.push(`${path}: count assertion in '${stepId}' requires a numeric value`);
   }
-  if (assertion.type === "count" &&
+  if (assertion.type === "count" && !templated &&
       (!Number.isInteger(assertion.value) || assertion.value < 0)) {
     errors.push(`${path}: count assertion in '${stepId}' requires a non-negative integer`);
   }
   if (["url", "text", "attribute"].includes(assertion.type) &&
-      typeof assertion.value !== "string") {
+      !templated && typeof assertion.value !== "string") {
     errors.push(`${path}: ${assertion.type} assertion in '${stepId}' requires a string value`);
   }
   if (assertion.type === "attribute" && !assertion.attribute) {
@@ -210,6 +225,104 @@ function validateAssertion(path, stepId, assertion, errors) {
   }
   if (["text", "count"].includes(assertion.type) && assertion.attribute) {
     errors.push(`${path}: ${assertion.type} assertion in '${stepId}' does not accept attribute`);
+  }
+  if (assertion.type === "screenshot") {
+    if (!assertion.name) {
+      errors.push(`${path}: screenshot assertion in '${stepId}' requires name`);
+    }
+    if (assertion.maxDiffPixels !== undefined && assertion.maxDiffPixelRatio !== undefined) {
+      errors.push(`${path}: screenshot assertion in '${stepId}' accepts maxDiffPixels or maxDiffPixelRatio, not both`);
+    }
+  }
+  if (["a11y", "performance"].includes(assertion.type) && assertion.target) {
+    errors.push(`${path}: ${assertion.type} assertion in '${stepId}' scans the page, not a target`);
+  }
+  if (assertion.type === "a11y" && assertion.impact !== undefined &&
+      !["minor", "moderate", "serious", "critical"].includes(assertion.impact)) {
+    errors.push(`${path}: a11y assertion in '${stepId}' has unknown impact '${assertion.impact}'`);
+  }
+  if (assertion.type === "performance") {
+    if (!assertion.metric) {
+      errors.push(`${path}: performance assertion in '${stepId}' requires metric`);
+    }
+    if (typeof assertion.max !== "number" || assertion.max <= 0) {
+      errors.push(`${path}: performance assertion in '${stepId}' requires a positive max in milliseconds`);
+    }
+  }
+  if (assertion.type !== "performance" && assertion.max !== undefined) {
+    errors.push(`${path}: max is only valid on a performance assertion ('${stepId}')`);
+  }
+}
+
+const CASE_ID = /^(?:TC|IT|SEC|PERF)-[A-Z][A-Z0-9]*-\d{3,}$/;
+const TEMPLATE_TOKEN = /\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
+
+function validateCovers(path, flow, errors) {
+  const seen = new Set();
+  for (const id of flow.covers ?? []) {
+    if (!CASE_ID.test(id)) {
+      errors.push(`${path}: covers entry '${id}' is not a TC/IT/SEC/PERF case id`);
+    }
+    if (seen.has(id)) {
+      errors.push(`${path}: covers lists '${id}' more than once`);
+    }
+    seen.add(id);
+  }
+}
+
+function collectTemplateTokens(value, tokens) {
+  if (typeof value === "string") {
+    for (const match of value.matchAll(TEMPLATE_TOKEN)) tokens.add(match[1]);
+    return tokens;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectTemplateTokens(item, tokens);
+    return tokens;
+  }
+  if (value && typeof value === "object") {
+    for (const item of Object.values(value)) collectTemplateTokens(item, tokens);
+  }
+  return tokens;
+}
+
+function validateMatrix(path, flow, errors) {
+  const tokens = new Set();
+  for (const step of [...flow.steps, ...(flow.cleanup ?? [])]) {
+    collectTemplateTokens(step.value, tokens);
+    collectTemplateTokens(step.route, tokens);
+    collectTemplateTokens(step.code, tokens);
+    for (const assertion of step.expect) {
+      collectTemplateTokens(assertion.value, tokens);
+      collectTemplateTokens(assertion.name, tokens);
+    }
+  }
+  collectTemplateTokens(flow.title, tokens);
+  collectTemplateTokens(flow.description, tokens);
+
+  const rows = flow.matrix ?? [];
+  if (!rows.length) {
+    if (tokens.size) {
+      errors.push(`${path}: uses {{${[...tokens][0]}}} but declares no matrix`);
+    }
+    return;
+  }
+  const keys = new Set();
+  for (const [index, row] of rows.entries()) {
+    if (!row || typeof row !== "object" || Array.isArray(row) || !Object.keys(row).length) {
+      errors.push(`${path}: matrix row ${index + 1} must be a non-empty object`);
+      continue;
+    }
+    for (const key of Object.keys(row)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(key)) {
+        errors.push(`${path}: matrix row ${index + 1} has an invalid key '${key}'`);
+      }
+      keys.add(key);
+    }
+  }
+  for (const token of tokens) {
+    if (!keys.has(token)) {
+      errors.push(`${path}: token {{${token}}} is not declared by any matrix row`);
+    }
   }
 }
 
@@ -236,6 +349,35 @@ function validateAuthentication(path, authentication, errors) {
   }
 }
 
+function validateInheritance(pageMaps, errors) {
+  const byId = new Map(pageMaps.map(([path, map]) => [map.page.id, { path, map }]));
+  for (const [path, map] of pageMaps) {
+    for (const parentId of map.inherits ?? []) {
+      if (parentId === map.page.id) {
+        errors.push(`${path}: page map '${map.page.id}' cannot inherit itself`);
+        continue;
+      }
+      if (!byId.has(parentId)) {
+        errors.push(`${path}: inherits unknown page map '${parentId}'`);
+      }
+    }
+  }
+  const cycle = inheritCycle(pageMaps.map(([, map]) => map));
+  if (cycle) errors.push(`inherits cycle: ${cycle.join(" -> ")}`);
+  for (const [path, map] of pageMaps) {
+    for (const parentId of map.inherits ?? []) {
+      const parent = byId.get(parentId)?.map;
+      if (!parent) continue;
+      const inherited = new Set(parent.elements.map((element) => element.id));
+      for (const element of map.elements) {
+        if (inherited.has(element.id)) {
+          errors.push(`${path}: element '${element.id}' is declared by both this map and inherited '${parentId}'`);
+        }
+      }
+    }
+  }
+}
+
 function validateReferences(pageMaps, flows, errors) {
   const mapsById = new Map();
   for (const [path, map] of pageMaps) {
@@ -243,6 +385,12 @@ function validateReferences(pageMaps, flows, errors) {
       errors.push(`${path}: duplicate page map id '${map.page.id}'`);
     }
     mapsById.set(map.page.id, { path, map });
+  }
+  let index = null;
+  try {
+    index = createElementIndex([...mapsById.values()].map((entry) => entry.map));
+  } catch (error) {
+    errors.push(error.message);
   }
   for (const [flowPath, flow] of flows) {
     const elementsByPage = new Map();
@@ -254,13 +402,17 @@ function validateReferences(pageMaps, flows, errors) {
         continue;
       }
       const pageElements = new Map();
-      for (const element of entry.map.elements) {
-        if (elementOwners.has(element.id)) {
+      const visible = index ? index.elements(pageId) : new Map(entry.map.elements.map((element) => [element.id, element]));
+      for (const element of visible.values()) {
+        const owner = element.owner ?? pageId;
+        const previous = elementOwners.get(element.id);
+        if (previous && previous.owner !== owner) {
           errors.push(`${flowPath}: element id '${element.id}' exists on both ` +
-            `'${elementOwners.get(element.id)}' and '${pageId}'`);
+            `'${previous.page}' and '${pageId}'`);
         }
-        elementOwners.set(element.id, pageId);
-        pageElements.set(element.id, { element, mapPath: entry.path });
+        elementOwners.set(element.id, { page: pageId, owner });
+        const ownerEntry = mapsById.get(owner) ?? entry;
+        pageElements.set(element.id, { element, mapPath: ownerEntry.path });
       }
       elementsByPage.set(pageId, pageElements);
     }

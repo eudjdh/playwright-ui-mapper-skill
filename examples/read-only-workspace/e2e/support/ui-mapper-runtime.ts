@@ -120,3 +120,121 @@ export const test = base.extend<
     reportWarnings(diagnostics, testInfo);
   },
 });
+
+/**
+ * Accessibility scan used by `type: a11y` assertions.
+ *
+ * Requires the optional `axe-core` package in the target project:
+ *   npm i -D axe-core
+ */
+export interface A11yOptions {
+  /** Lowest impact that fails the step. Defaults to "serious". */
+  impact?: "minor" | "moderate" | "serious" | "critical";
+  /** axe rule ids to skip, e.g. ["color-contrast"]. */
+  ignore?: string[];
+}
+
+const IMPACT_RANK = { minor: 1, moderate: 2, serious: 3, critical: 4 };
+
+// Indirect import: keeps this file compilable when axe-core is not installed.
+const dynamicImport = new Function("specifier", "return import(specifier)") as (
+  specifier: string,
+) => Promise<any>;
+
+async function loadAxe(): Promise<{ source: string }> {
+  try {
+    const loaded = await dynamicImport("axe-core");
+    return (loaded?.default ?? loaded) as { source: string };
+  } catch {
+    throw new Error(
+      "The a11y assertion requires the optional 'axe-core' package. " +
+        "Install it in the target project: npm i -D axe-core",
+    );
+  }
+}
+
+export async function scanA11y(page: Page, options: A11yOptions = {}): Promise<void> {
+  const threshold = IMPACT_RANK[options.impact ?? "serious"];
+  const axe = await loadAxe();
+  await page.addScriptTag({ content: axe.source });
+  const violations = (await page.evaluate(
+    async ({ ignore }: { ignore: string[] }) => {
+      const runner = (globalThis as any).axe;
+      const result = await runner.run(document, {
+        resultTypes: ["violations"],
+        runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] },
+      });
+      return (result.violations ?? [])
+        .filter((violation: any) => !ignore.includes(violation.id))
+        .map((violation: any) => ({
+          id: String(violation.id),
+          impact: String(violation.impact ?? "minor"),
+          help: String(violation.help ?? ""),
+          nodes: (violation.nodes ?? [])
+            .slice(0, 3)
+            .map((node: any) => String(node.target?.join?.(" ") ?? node.html ?? "")),
+        }));
+    },
+    { ignore: options.ignore ?? [] },
+  )) as Array<{ id: string; impact: string; help: string; nodes: string[] }>;
+
+  const relevant = violations.filter(
+    (violation) =>
+      (IMPACT_RANK[violation.impact as keyof typeof IMPACT_RANK] ?? 1) >= threshold,
+  );
+  if (!relevant.length) return;
+  const lines = relevant.map(
+    (violation) => `  - [${violation.impact}] ${violation.id}: ${violation.help} (${violation.nodes.join(" | ")})`,
+  );
+  throw new Error(
+    `Accessibility violations at or above '${options.impact ?? "serious"}':\n${lines.join("\n")}`,
+  );
+}
+
+/**
+ * Navigation timing budget used by `type: performance` assertions.
+ *
+ * Metrics come from the Navigation Timing and Paint Timing APIs, so the
+ * assertion must run after the navigation it measures.
+ */
+export type NavigationMetric = "ttfb" | "domContentLoaded" | "load" | "fcp" | "lcp";
+
+export async function expectNavigationTiming(
+  page: Page,
+  metric: NavigationMetric,
+  max: number,
+): Promise<void> {
+  const value = (await page.evaluate((name: string) => {
+    const navigation = performance.getEntriesByType("navigation")[0] as
+      | PerformanceNavigationTiming
+      | undefined;
+    switch (name) {
+      case "ttfb":
+        return navigation?.responseStart ?? null;
+      case "domContentLoaded":
+        return navigation?.domContentLoadedEventEnd ?? null;
+      case "load":
+        return navigation?.loadEventEnd ?? null;
+      case "fcp": {
+        const paint = performance
+          .getEntriesByType("paint")
+          .find((entry) => entry.name === "first-contentful-paint");
+        return paint?.startTime ?? null;
+      }
+      case "lcp": {
+        const entries = performance.getEntriesByType("largest-contentful-paint");
+        return entries.length ? entries[entries.length - 1].startTime : null;
+      }
+      default:
+        return null;
+    }
+  }, metric)) as number | null;
+
+  if (value === null || Number.isNaN(value)) {
+    throw new Error(
+      `Performance metric '${metric}' is not available on this page. ` +
+        "Measure it after the navigation or paint it describes.",
+    );
+  }
+  expect(value, `${metric} must be <= ${max}ms (measured ${Math.round(value)}ms)`).toBeLessThanOrEqual(max);
+}

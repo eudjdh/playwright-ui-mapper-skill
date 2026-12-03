@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import { main as affected } from "./affected.mjs";
 import { main as auth } from "./auth.mjs";
+import { main as coverage } from "./coverage.mjs";
 import { main as diff } from "./diff-page-map.mjs";
+import { main as doctor } from "./doctor.mjs";
 import { main as generate } from "./generate-spec.mjs";
 import { main as observe } from "./observe.mjs";
 import { main as reconcile } from "./reconcile.mjs";
@@ -15,6 +18,9 @@ const COMMANDS = {
   run: runTests,
   auth,
   reconcile,
+  coverage,
+  affected,
+  doctor,
 };
 
 const USAGE = `playwright-ui-mapper <command> [args]
@@ -27,6 +33,9 @@ Commands:
   run         Execute generated specs 3x and collect evidence
   auth        login | check | clear authentication state
   reconcile   Observe, diff, apply safe drift, regenerate, verify
+  coverage    Report which TC/IT/SEC/PERF case ids each flow claims
+  affected    List flows invalidated by changed page maps or flows
+  doctor      Preflight: assets, runtime, auth state, BASE_URL, coverage
 `;
 
 const [command, ...rest] = process.argv.slice(2);

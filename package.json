@@ -1,6 +1,6 @@
 {
   "name": "playwright-ui-mapper-skill",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Agent skill for persistent UI maps and drift-aware Playwright test generation",
   "type": "module",

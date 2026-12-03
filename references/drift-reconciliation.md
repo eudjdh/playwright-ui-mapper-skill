@@ -116,6 +116,19 @@ Do not automatically:
 
 Exit code `1` from `diff-page-map.mjs` represents this class.
 
+## Ambiguous Matches
+
+When an observation matches several baseline elements, or matches none but is
+close to some, the change is `ambiguous-match` and carries:
+
+| Field | Meaning |
+|---|---|
+| `candidates` | up to three `{ elementId, observedId, confidence, evidence }` |
+| `suggestion` | one sentence naming what a human should confirm |
+
+Candidates are evidence, not a decision: reconciliation still refuses to pick.
+The suggestion exists so review does not start by re-deriving the match.
+
 ## Reconciliation Output
 
 Preserve normalized findings in a drift report. Raw evidence belongs in an

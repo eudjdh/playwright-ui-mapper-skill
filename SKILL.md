@@ -3,7 +3,7 @@ name: playwright-ui-mapper
 description: Explore web UI with Playwright, persist reusable page maps, generate deterministic Playwright tests, verify them with evidence, and repair UI drift automatically. Use when a task mentions UI exploration, page mapping, Playwright test generation, selector drift, changed buttons or fields, or maintaining E2E tests after UI changes.
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.3.0"
   domain: quality
   output-format: yaml-and-typescript
 ---
@@ -40,12 +40,15 @@ which defaults to the current directory.
 | Command | Purpose | Needs browser |
 |---|---|---|
 | `validate` | Validate page maps, flows, drafts, and drift reports | no |
-| `generate` | Render flows into specs; `--check` verifies they are current | no |
-| `run` | Execute specs 3x, collect evidence, produce a verdict | yes |
-| `observe` | Capture a semantic inventory draft from one route | yes |
+| `generate` | Render flows into specs; `--check` verifies they are current, `--update-runtime` refreshes the vendored runtime | no |
+| `run` | Execute specs 3x and produce a verdict; `--flows a,b`, `--affected`, `--shard n/m`, `--workers n`, `--trace <mode>` | yes |
+| `observe` | Capture a semantic inventory draft from one route; `--flow <id>` also writes a flow draft | yes |
 | `auth` | `login`, `check`, or `clear` authentication state | yes |
 | `diff` | Compare two page maps (`0` none, `1` review, `2` safe update) | no |
 | `reconcile` | Observe → diff → apply safe drift → regenerate → re-run | yes |
+| `coverage` | Report the TC/IT/SEC/PERF case ids each flow claims | no |
+| `affected` | List the flows invalidated by changed page maps or flows | no |
+| `doctor` | Preflight: node, Playwright, assets, specs, runtime, auth, `BASE_URL`, orphans, covers | optional |
 
 Required environment: `BASE_URL` for browser commands, plus the credential
 variables named by each flow's `authentication` block.
@@ -89,7 +92,13 @@ ui-mapper observe --page workspace --route /workspace [--headed] [--merge]
 ```
 
 `observe` writes `e2e/page-maps/workspace.draft.yaml` (ignored) and raw ARIA
-evidence. In `--merge` mode it also aligns the observation to the existing map
+evidence. With `--flow <id>` it also writes `e2e/flows/<id>.draft.yaml`: a
+minimal flow that opens the page and asserts one stable heading. Promote it by
+replacing the placeholder assertion with the outcome the flow must prove.
+
+Page maps may declare `inherits: [other-page-id]` to reuse shared navigation,
+dialogs, or tables. Lookup follows the chain; the same element id must not be
+declared by both a child and its parent; cycles are rejected by `validate`. In `--merge` mode it also aligns the observation to the existing map
 and writes an `observed.page.yaml` for audit.
 
 The agent now does the only work that needs judgement: assign stable
@@ -116,6 +125,19 @@ through the vendored diagnostics fixture. They are cursor-based: each assertion
 reports only diagnostics produced since the previous assertion of that kind.
 Known noise is suppressed with narrow `allow` rules that require a reason.
 
+Three optional assertion families extend the surface beyond DOM state:
+
+- `screenshot` — visual baseline through `toHaveScreenshot`. Baseline updates go
+  through Playwright's `--update-snapshots`, never through `run --update-baseline`.
+- `a11y` — axe scan, optional `axe-core` dependency in the target project.
+- `performance` — one navigation-timing budget per assertion
+  (`ttfb`, `domContentLoaded`, `load`, `fcp`, `lcp`).
+
+When a capability is not worth modelling in YAML, use `action: raw` with a `code`
+block. The generator indents and places it verbatim inside `test.step`; `page` and
+`expect` are in scope. Raw is an escape hatch, not a second DSL: keep locators in
+the page map, keep the code short, and never use it to weaken an assertion.
+
 ## Phase 3: Run
 
 ```bash
@@ -137,6 +159,21 @@ raw Playwright JSON report. Failure evidence is the input to the next phase.
 `--update-baseline` writes `allow-suggestions.yaml` next to the evidence. It
 never edits a flow: a human must supply the reason.
 
+Every failure carries a `category`. Read the category before acting:
+
+| Category | Meaning | Next move |
+|---|---|---|
+| `selector-drift` | Locator missing, hidden, or ambiguous | `reconcile`, not a bug report |
+| `product-regression` | Assertion received a different value | Report it; do not relax the asset |
+| `environment` | Network error, timeout, closed page | Re-run once, then investigate |
+| `asset` | The failing step is not in the asset set | Assets and specs are out of sync |
+| `unknown` | Not classifiable | Read the trace |
+
+A title that both passes and fails across repeats is recorded as `flaky` and
+counted separately. Attribution is advisory: it tells you where to look. It never
+suppresses a failure, and it never justifies editing an assertion to match the
+current page.
+
 ## Phase 4: Reconcile
 
 ```bash
@@ -152,7 +189,10 @@ depends on the changed label, and narrowed safety classifications.
 
 Review required: removed referenced elements, new required fields, changed
 outcomes or URLs, widened safety, `intent` or `requiredBy` changes, and
-ambiguous matches. Reconciliation stops and writes the drift report.
+ambiguous matches. Reconciliation stops and writes the drift report. An
+ambiguous change carries `candidates` (up to three, with `confidence` and
+`evidence`) and a `suggestion` describing what to confirm, so review does not
+start from a bare boolean.
 
 A referenced locator change is never accepted just to make a test green. It is
 accepted only when no assertion depends on the changed label, and the repaired

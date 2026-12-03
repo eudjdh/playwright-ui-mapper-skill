@@ -57,11 +57,26 @@ drift. If the selected locator fails, reconcile the page map.
 | `text` | `toHaveText`, `toContainText` (`match: contains`), or regex |
 | `count` | `toHaveCount` |
 | `attribute` | `toHaveAttribute`, optionally with regex |
+| `screenshot` | `toHaveScreenshot(name.png, { maxDiffPixels | maxDiffPixelRatio })` |
+| `a11y` | `scanA11y(page, { impact, ignore })` — needs the optional `axe-core` package |
+| `performance` | `expectNavigationTiming(page, metric, max)` for `ttfb` / `domContentLoaded` / `load` / `fcp` / `lcp` |
 | `no-console-errors` / `no-page-errors` / `no-failed-requests` | `diagnostics.assertClean(kind)` |
 
 Diagnostics are cursor-based: an assertion sees only entries produced since the
 previous assertion of the same kind. Assertions never consume another kind's
 cursor, so a mid-flow console check cannot hide a later failed request.
+
+### Escape hatch and data driving
+
+- `action: raw` emits its `code` verbatim inside the step. It accepts no
+  `target`, `route`, or `value`: raw exists to reach a capability YAML does not
+  model, not to rebuild the DSL. Keep locators in the page map.
+- `matrix` renders one `test()` per row, substituting `{{token}}` in the title,
+  route, values, raw code, and assertion operands. A whole-string token keeps
+  its JSON type, so `count: "{{n}}"` produces a number; a token that does not
+  resolve to a number fails generation instead of producing a loose assertion.
+- `covers` records the TC/IT/SEC/PERF ids a flow claims. It never changes
+  execution; `coverage` reads it.
 
 ## Failure Levels
 
@@ -126,3 +141,9 @@ Regenerate only specs whose flows reference changed page or element IDs.
 
 After generation, run the suite at least three consecutive times. A passing
 single run is insufficient evidence that waits and selectors are stable.
+
+`generate` verifies that the vendored `e2e/support/ui-mapper-runtime.ts`
+**exports every helper the generated specs import**. A runtime left behind by an
+older skill version fails generation instead of failing at run time. Refresh it
+with `generate --update-runtime`; the previous file is kept as
+`ui-mapper-runtime.ts.bak-<timestamp>`.

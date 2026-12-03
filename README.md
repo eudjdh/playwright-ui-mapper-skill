@@ -46,12 +46,15 @@ reconcile  observe → 匹配 → diff → 仅应用安全变更 → 重生成 �
 | 命令 | 作用 | 需要浏览器 |
 |---|---|---|
 | `validate` | 校验 page map / flow / draft / drift report | 否 |
-| `generate` | 由 flow 生成 spec；`--check` 校验是否过期 | 否 |
-| `run` | 执行 3 次、收集证据、给出判定 | 是 |
-| `observe` | 从一个路由抓取语义清单草稿 | 是 |
+| `generate` | 由 flow 生成 spec；`--check` 校验过期，`--update-runtime` 刷新 vendored runtime | 否 |
+| `run` | 执行 3 次、收集证据、给出判定；`--flows a,b`、`--affected`、`--shard n/m`、`--workers n`、`--trace <mode>` | 是 |
+| `observe` | 从一个路由抓取语义清单草稿；`--flow <id>` 同时产出一份 flow 草稿 | 是 |
 | `auth` | `login` / `check` / `clear` 登录态 | 是 |
 | `diff` | 比较两份页面地图 | 否 |
 | `reconcile` | 观察 → 比对 → 安全修复 → 重生成 → 重跑 | 是 |
+| `coverage` | 汇总每个 flow 认领的 TC/IT/SEC/PERF 用例编号 | 否 |
+| `affected` | 由改动的 page map / flow 反查受影响的 flow | 否 |
+| `doctor` | 预检：node / Playwright / 资产 / 生成物 / runtime / 登录态 / BASE_URL / 孤儿 / 覆盖率 | 可选 |
 
 环境变量：浏览器命令需要 `BASE_URL`；凭据变量由各 flow 的 `authentication` 块声明。
 
@@ -67,6 +70,96 @@ reconcile  observe → 匹配 → diff → 仅应用安全变更 → 重生成 �
 
 `diff` 的 `2` 表示「可以自动更新」，不等于「已经更新」；`reconcile` 用 `0` 表示
 「已修复且三次通过」，语义不同，不要混用。
+
+## 断言与步骤参考
+
+### 断言类型
+
+| 类型 | 操作数 | 说明 |
+|---|---|---|
+| `visible` / `hidden` / `focused` | `target` | 元素状态 |
+| `url` | `value`（+ `match`） | 页面地址 |
+| `text` / `count` / `attribute` | `target` + `value` | 内容与属性 |
+| `screenshot` | `name`（+ `target` / `fullPage` / `maxDiffPixels` / `maxDiffPixelRatio`） | 视觉基线，名字缺 `.png` 时自动补 |
+| `a11y` | `impact` / `ignore` | 无障碍扫描，需在目标项目安装 `axe-core` |
+| `performance` | `metric` + `max`（毫秒） | `ttfb` / `domContentLoaded` / `load` / `fcp` / `lcp` |
+| `no-console-errors` / `no-page-errors` / `no-failed-requests` | — | 浏览器诊断，按步骤切片断言 |
+
+视觉基线用 Playwright 的 `toHaveScreenshot`。首次运行会写入基线，之后需要
+`--update-snapshots` 才能更新——这是 Playwright 的既有语义，不要用 `run --update-baseline`
+代替（那个参数生成的是允许噪音白名单）。
+
+### `raw` 步骤（逃生口）
+
+当某个能力不值得在 YAML 里建模时，用 `action: raw` 内嵌一段 TypeScript：
+
+```yaml
+- id: upload
+  page: workspace
+  action: raw
+  code: |
+    await page.getByLabel("附件").setInputFiles("e2e/fixtures/report.csv");
+  expect:
+    - type: visible
+      target: attachment-row
+```
+
+`raw` 只接受 `code`，不接受 `target` / `route` / `value`。生成器只负责缩进和放置，
+不做任何改写——它跑在 `test.step` 里，`page` 和 `expect` 都在作用域内。
+
+### `covers` 与 `matrix`
+
+```yaml
+covers: [TC-VER-001, TC-VER-002]   # 认领人工用例编号，供 coverage 汇总
+matrix:                             # 数据驱动：每行生成一个 test()
+  - { name: alpha, count: 1 }
+  - { name: beta, count: 2 }
+```
+
+`{{name}}` 可出现在 `title` / `description` / `step.value` / `step.route` /
+`step.code` / `assertion.value` / `assertion.name` 中。整串就是一个 token 时保留
+原始类型（`value: "{{count}}"` 会得到数字）。未声明的 token 会被 `validate` 拒绝。
+
+### 共享组件（`inherits`）
+
+导航、弹窗、表格这类跨页面重复的元素，写在独立的 page map 里，其他页面声明继承：
+
+```yaml
+# e2e/page-maps/nav.page.yaml
+page: { id: nav, route: /nav, safety: read-only }
+elements:
+  - id: nav-home
+    intent: Shared home link
+    locator: { strategy: role, role: link, name: Home, exact: true, unique: true }
+    safety: read-only
+    required: true
+    requiredBy: [open-workspace]
+```
+
+```yaml
+# e2e/page-maps/workspace.page.yaml
+inherits: [nav]
+elements: [ ... ]   # 本页自己的元素
+```
+
+- 查找元素时先看本页，再看继承链；**同一个 id 不允许在子页和父页同时声明**（`validate` 报错）。
+- 支持多级继承；**环会被 `validate` 拒绝**（报 `inherits cycle: a -> b -> a`）。
+- 一个 flow 里两个页面继承同一个组件时，同一元素只会被计一次，不会误报重复 id。
+
+### 失败归因与 flaky
+
+`run` 会给每条失败附一个 `category`：
+
+| category | 含义 | 该看什么 |
+|---|---|---|
+| `selector-drift` | 选择器找不到 / 不唯一 | 先 `reconcile`，不要先怀疑产品 |
+| `product-regression` | 断言值与预期不符 | 这才是 bug |
+| `environment` | 网络错误、超时、页面关闭 | 重跑 |
+| `asset` | 失败步骤在资产里找不到 | 资产被改坏了 |
+| `unknown` | 无法归类 | 人工看 trace |
+
+同一个标题在 3 次重复里既过又挂，会被单独记为 `flaky`，不计入干净失败。
+归因是**建议**，不是过滤：任何失败都不会因为归类而被吞掉。
 
 ## 安装到 Agent Skills
 
@@ -134,8 +227,11 @@ e2e/
 - safety 扩大、`intent` 或 `requiredBy` 变化、匹配存在多个候选。
 - 任何会删除、弱化或放宽断言的变化。
 
-`drift-report.json` 会记录匹配证据与每个变更的 `impact`。详细规则见
-[`references/drift-reconciliation.md`](references/drift-reconciliation.md)。
+`drift-report.json` 会记录匹配证据与每个变更的 `impact`。当匹配存在多个候选时，
+变更项额外带 `candidates`（最多 3 个：`elementId` / `confidence` / `evidence`）和一句
+`suggestion`，直接说明「这个候选是谁、下一步该确认什么」，不必再回去翻观察快照。
+
+详细规则见 [`references/drift-reconciliation.md`](references/drift-reconciliation.md)。
 
 ## 开发与校验
 
